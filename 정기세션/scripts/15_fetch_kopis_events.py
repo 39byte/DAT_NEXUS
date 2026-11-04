@@ -106,11 +106,14 @@ def fetch_event_detail(api_key, prfid):
 
 def main():
     parser = argparse.ArgumentParser(description="KOPIS 올림픽공원 전수 수집기")
-    parser.add_argument("--key", type=str, default="79a22d979f9c4c0397aefe2df3092481",
-                        help="KOPIS API 인증키")
-    args = parser.parse_args()
+    parser.parse_args()
 
-    api_key = args.key.strip()
+    # KOPIS 인증키는 코드에 두지 않고 환경변수(또는 .env를 로드한 환경)에서만 읽는다
+    api_key = os.environ.get("KOPIS_API_KEY", "").strip()
+    if not api_key:
+        print("KOPIS_API_KEY 환경변수가 없습니다. 발급받은 KOPIS 인증키를 설정한 뒤 다시 실행하세요.\n"
+              "  예) export KOPIS_API_KEY=발급받은_키   (또는 프로젝트 루트 .env에 KOPIS_API_KEY=... 를 넣고 로드)")
+        sys.exit(1)
     print("=" * 80)
     print("NEXUS DETOUR: KOPIS 올림픽공원 전수 수집 및 미해결 12일 분석")
     print("=" * 80)

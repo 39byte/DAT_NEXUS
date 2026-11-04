@@ -79,3 +79,7 @@ desktop.ini
 .vscode/
 .idea/
 *.lnk
+
+# 비밀 값 (API 키 등)
+.env
+.env.*
