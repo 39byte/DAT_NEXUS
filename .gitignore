@@ -83,3 +83,7 @@ desktop.ini
 # 비밀 값 (API 키 등)
 .env
 .env.*
+
+# 작업 지시서·진행 보고서 (로컬 보관, 저장소 제외)
+정기세션/prompts/
+정기세션/reports/
