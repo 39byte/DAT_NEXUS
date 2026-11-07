@@ -3,18 +3,24 @@
 새 세션은 이 파일, `docs/DECISIONS.md`, `정기세션/prompts/next_phase_prompt_v4.md`·`v5.md`·`v6.md`(로컬 전용, git 제외)를 읽고 이어간다.
 
 ## 다음 작업
-**2단계(10번)는 끝났다. 다음 단계는 사람이 정한다.** 후보 순서: 34(2026 행사 목록) → 27(관심 구간 링크로 한정한 끝단 파이프라인) → 28(대체 승차역·승차 가능성) → 35(쾌적 경로 추천) → 36(2026 최종 확인, 한 번만).
-- push·PR은 하지 않았다(`50e0e61` 이후 로컬 커밋). PR #1은 이미 main에 병합되었으므로 새 PR이 필요하다. 올릴지는 사람이 정한다.
-- 2단계 결과(`outputs/stage2_report.md`):
-  - 채택: (c) LightGBM 분위수(행사 그룹 CV에서 (a) 대비 0.8 분위수 손실 +11.7%, 규칙 5% 통과). 단 **2025년 잠긴 테스트에서는 (a) 대비 +0.5%뿐**이다(손실 769 대 773명). 시간순·아티스트 분할에서도 +3.6%·+3.0%라 우위는 조건부다.
-  - 재보정: CV 피복률 69.96% → CQR 이동(0.8 분위수 +555명). 2025년 피복률 70.8%(주말 67.3%).
-  - 한계: 결정계수 0.16. 학습 표본 223일 중 KSPO DOME 외 공연장은 18일이라 그 공연장들은 확정 불가.
-  - 2025년 테스트는 이미 한 번 썼다. **10번의 모델·피처·재보정을 바꾸면 2025년으로 다시 평가하지 않는다.**
+**27번(끝단 간 파이프라인, `pipeline/11_end_to_end.py` + `common/pipeline.py`)은 끝났다. 다음은 28(대체 승차역·승차 가능성).**
+- 팀이 정한 순서: 27 → **28** → 35(쾌적 경로 추천) → 34(2026 행사 목록) → 36(2026 최종 확인, 한 번만).
+- push·PR은 하지 않는다(로컬 커밋만). 올릴지는 사람이 정한다.
+- 2단계(10번) 팀 결정: 사전 규칙대로 (c) LightGBM 분위수를 메인으로 유지하고, 2025 결과로 바꾸지 않는다. (c)는 2025년에 (a)와 거의 같고(+0.5%), 결정계수는 0.16이다.
+  2025 잠긴 테스트는 이미 썼다. **이후 단계의 평가는 2023~2024 접기 밖 예측으로만 한다.**
+- 27번 결과(`outputs/27_report.md`):
+  - `predict_event(info, n_draws=1000, model=TotalModel('메인'|'대안'))`: 관심 구간 링크(9호선 올림픽공원→당산 23개, 5호선 →청구 13개, 마천 방면 2개) × 18~24시 × 급행/완행의 증가분 0.5·0.8·0.9 분위수와 위험 등급.
+  - 위험 등급: 증가분 0.8 분위수 < 5%p 낮음, 5~15%p 보통, ≥ 15%p 높음(사전에 정함).
+  - 노선 배분: OD 기점 노선 비율(평일 9호선 0.608, 주말 0.726). 링크 f와 같은 행사일 재추출로 함께 뽑는다.
+  - 24시: 기점 막차(9호선 23:50, 5호선 23:57) 이후라 24시 열차가 없는 링크는 24시 몫을 23시 열차에 합친다.
+  - 평가(2023~2024 접기 밖): 기점 9호선 21~23시 0.8 피복률 70%. 하류 9호선 개찰구 하차는 과대예측(OD 개찰구 하차율이 패널의 약 3배)이고, 5호선 둔촌동·강동은 패널로 분리할 수 없다.
+- 28번 시작 시 v4 28절과 v5 '이후'(추천은 관심 구간 안 선택지: 승차역·노선·급행/완행·출발 시각)를 따른다.
 
 ## 실행 환경 (중요)
 - 파이프라인은 `requirements-pipeline.txt`(pandas 3.1, pyarrow 26, numpy 2.5, scikit-learn 1.9, lightgbm 4.7, shap 0.54) 환경에서만 산출이 숫자까지 재현된다.
   - anaconda 기본 python(pandas 2.3, pyarrow 19)은 `panel_all.parquet`(arrow 23)을 못 읽어 stage1에서 멈추고, 산출 CSV 16개가 달라진다.
-- 지금까지 쓴 가상환경은 세션 임시 폴더(`/private/tmp/claude-501/…/f7b23392-…/scratchpad/venv`)에 있어 재부팅하면 사라질 수 있다. 없으면 `uv venv --python 3.12 .venv && uv pip install --python .venv -r requirements-pipeline.txt`로 새로 만든다.
+- **프로젝트 루트의 `.venv/`(git 제외)를 쓴다:** `.venv/bin/python 정기세션/scripts/pipeline/run_all.py`. 없으면 `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-pipeline.txt`.
+  - 예전 세션 임시 폴더(`/private/tmp/...`)의 가상환경은 2026-11-08 자정에 macOS `/tmp` 정리로 `pyvenv.cfg`가 지워져 anaconda 패키지로 돌아갔다. 임시 폴더 환경은 쓰지 않는다.
 
 ## 팀장 원본과 재검증 파이프라인의 관계
 - **팀장 코드:** `정기세션/scripts/01~15_*.py`와 보조 스크립트(extract_paper_figures, generate_*). **이동·수정·삭제하지 않는다.**
@@ -30,8 +36,8 @@
 
 ## 실행 순서 (프로젝트 루트에서)
 ```
-python 정기세션/scripts/pipeline/run_all.py          # 01 → 09 → stage1_recheck → 10, 약 11분
-NEXUS_OUT=정기세션/outputs_pipeline python 정기세션/scripts/pipeline/run_all.py   # 검증용: 빈 폴더로 전부 재현
+.venv/bin/python 정기세션/scripts/pipeline/run_all.py   # 01 → 09 → stage1_recheck → 10 → 11, 약 12분
+NEXUS_OUT=정기세션/outputs_pipeline .venv/bin/python 정기세션/scripts/pipeline/run_all.py   # 검증용: 빈 폴더로 전부 재현
 ```
 | 파일 | 원본 | 내용 | 주요 입력 |
 |---|---|---|---|
@@ -46,6 +52,7 @@ NEXUS_OUT=정기세션/outputs_pipeline python 정기세션/scripts/pipeline/run
 | 09_express_local | 40 | 급행/완행 분리 | 04, 06, 08 |
 | stage1_recheck | 09(읽기 전용) | 1단계 대표 수치 | panel_all(·v2), events_all(·v2) |
 | 10_stage2_prediction | 26(v6) | 2단계 행사 전 총량 분위수 예측 × 시간 분포, 2025 잠긴 테스트 | panel_all_v2, events_all_v2, 01·03 산출, KOPIS 캐시, ASOS |
+| 11_end_to_end | 27 | 끝단 간 파이프라인(관심 구간 링크 × 시간 × 급행/완행 증가분 분포, 위험 등급), 2023~2024 접기 밖 평가 | 10 산출(stage2_models.joblib 등), 23b, 31·38·40·32, 시각표 |
 | tools/ | 21·25 | KOPIS 재검색, 행사 DB 점검, 가격 캐시 채우기(kopis_price_fetch) (API 호출, run_all에 없음) | `.env` 키 |
 
 - 파일 하나를 실행 단계 하나로 보고, 파일마다 따로 프로세스를 띄운다. 23b·25b가 `common.propagation.win_sum`을 바꾸기 때문이다.
@@ -78,4 +85,5 @@ NEXUS_OUT=정기세션/outputs_pipeline python 정기세션/scripts/pipeline/run
   - 5호선 방화 방면: +17~28%p
 - 9호선 평일 22시 총 혼잡도: 평상시 20~31% → 행사일 41~57%
 - 1단계(v2): 평일 초과 +6,142명, AUC 0.958, 위약 +22명, 22시 승차 +3,010명/h, 감쇠 한성백제 0.008·둔촌오륜 0.005
+- 27번 예시(메인, 0.8 분위수): 평일 KSPO DOME 콘서트 9호선 첫 링크 23시(24시 몫 합산) 급행 +86%p, 22시 급행 +26%p·완행 +9%p, 5호선 첫 링크 22시 +20%p
 - 2단계(v6, 일 총량): 목표값 중앙값 6,312명. CV 0.8 분위수 손실 (a) 859, (b) 771, (c) 759명, 22번 시간대별 회귀 2,144명(MAE 2,845명). 2025 테스트 (c) 769 대 (a) 773명, 피복률 70.8%. 이전 결과(README 270.34명)는 누수로 폐기

@@ -1,5 +1,5 @@
 # 재검증 파이프라인(정기세션/scripts/pipeline) 실행 환경 — Python 3.12.7, 0번 점검에서 산출이 숫자까지 재현된 버전
-# 설치: uv venv --python 3.12 .venv && uv pip install --python .venv -r requirements-pipeline.txt
+# 설치(프로젝트 루트): uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-pipeline.txt
 # 주의: anaconda 기본 환경(pandas 2.3·pyarrow 19)은 panel_all.parquet(arrow 23)을 못 읽고 산출 CSV 16개가 달라진다.
 alembic==1.20.1
 certifi==2026.10.23

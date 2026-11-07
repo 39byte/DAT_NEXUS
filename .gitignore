@@ -89,3 +89,6 @@ desktop.ini
 # 작업 지시서·진행 보고서 (로컬 보관, 저장소 제외)
 정기세션/prompts/
 정기세션/reports/
+
+# 파이프라인 실행 환경 (requirements-pipeline.txt로 만듦)
+.venv/

@@ -35,33 +35,17 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import paths  # noqa: E402
-from common.baselines import METHOD_CONTROL, METHOD_NONE, holiday_eves, unified_baseline  # noqa: E402
+from common.baselines import METHOD_NONE  # noqa: E402
 from common.control import control_series  # noqa: E402
-from common.propagation import DELAY_CLASSES, delay_class, primary_schedule  # noqa: E402
+from common.stage2 import (COVER_OK, DEV_YEARS, EVENING, GLM_GRID, HOURS, IMPROVE_RULE, LGB_BASE, LGB_GRID,  # noqa: E402
+                           LOCK, NUM, NUM_NOSCALE, PSY, QS, SEED, TEST_YEAR, CAT, GLM_ALPHA, CellModel, GLMModel,
+                           LGBModel, day_features, delay_lr, event_groups, fill_run_days, hour_profile, hour_split,
+                           k_excess, metric_row, monotone, olympic_panel, pinball, run_cv, segments, splits_group,
+                           splits_time, weather, window_sum)   # 모델·피처·분할·시간 분포 공통 코드
 
 warnings.filterwarnings("ignore")
 T0 = time.time()
 OUT, PROC, EXT = paths.OUT, paths.PROC, os.path.join(paths.DATA, "external")
-STATION = "올림픽공원(5+9)"
-HOURS = list(range(17, 25))
-EVENING = [18, 19, 20, 21, 22, 23, 24]
-QS = [0.5, 0.8, 0.9]
-SEED = 42
-DEV_YEARS = (2023, 2024)
-TEST_YEAR = 2025
-PSY = pd.to_datetime(["2023-12-22", "2023-12-23", "2023-12-24"])   # 심야 공연: 퇴장이 관측 범위 밖(25b와 같은 처리)
-LOCK = os.environ.get("NEXUS_STAGE2_LOCK") == "1"
-IMPROVE_RULE = 0.05            # (c)가 (a)보다 0.8 분위수 손실을 5% 이상 줄여야 (c) 채택
-COVER_OK = (0.70, 0.90)        # 0.8 분위수 피복률 허용 범위
-TYPE_MAP = {"콘서트": "콘서트", "페스티벌": "페스티벌", "팬미팅": "팬미팅·팬콘서트·쇼케이스", "팬콘서트": "팬미팅·팬콘서트·쇼케이스",
-            "쇼케이스": "팬미팅·팬콘서트·쇼케이스", "스포츠": "스포츠·e스포츠", "e스포츠": "스포츠·e스포츠"}   # 나머지는 기타
-CONCERT_TYPES = {"콘서트", "페스티벌", "팬콘서트", "팬미팅", "오페라", "쇼케이스"}   # 22번(13번) 그대로
-OUTDOOR_VENUES = {"88잔디마당", "평화의광장", "올림픽공원 일대"}                  # 22번(13번) 그대로
-LGB_BASE = dict(n_estimators=300, learning_rate=0.03, num_leaves=7, min_child_samples=10, subsample=0.8, subsample_freq=1,
-                colsample_bytree=0.8, reg_lambda=1.0, random_state=SEED, verbose=-1, n_jobs=1)   # 사전에 정한 값 (튜닝 전). 작은 표본이라 단일 스레드가 빠름
-GLM_ALPHA = 0.1                # 사전에 정한 값 (튜닝 전)
-LGB_GRID = [dict(num_leaves=nl, min_child_samples=mc, n_estimators=ne) for nl in (4, 7, 15) for mc in (5, 10, 20) for ne in (150, 300, 600)]
-GLM_GRID = [0.003, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0]
 
 lines = []
 
@@ -70,259 +54,6 @@ def say(s=""):
     print(s, flush=True)
     lines.append(s)
 
-
-# =============================================================
-# 1. 목표값
-# =============================================================
-def olympic_panel():
-    """panel_all_v2에서 올림픽공원 5+9 합산. 9호선 00~04시 버킷은 같은 날짜 24시로(23b·25b와 같은 정의)."""
-    p = pd.read_parquet(os.path.join(PROC, "panel_all_v2.parquet"))
-    o5 = p[p["station"] == "올림픽공원(5)"].copy()
-    o9 = p[p["station"] == "올림픽공원(9)"].copy()
-    o9.loc[o9["hour"].between(0, 4), "hour"] = 24
-    o = pd.concat([o5, o9]).groupby(["date", "kind", "hour"], as_index=False)["n"].sum()
-    o["date"] = pd.to_datetime(o["date"])
-    o["station"] = STATION
-    return o[o["hour"].isin(HOURS)]
-
-
-def k_excess(panel, cal, base_events, ctrl, mode, widen):
-    """통일 기준선 × 대조군 k (common.propagation.unified_k_excess와 같은 식, mode·widen만 인자로)."""
-    u = unified_baseline(panel, cal, base_events, STATION, "승차", mode=mode, control=ctrl, widen_groups=widen)
-    base = u.pivot_table(index="date", columns="hour", values="baseline_n", aggfunc="first")
-    act = u.pivot_table(index="date", columns="hour", values="actual_n", aggfunc="first")
-    method = u.drop_duplicates("date").set_index("date")["baseline_method"]
-    cl = ctrl.stack().reset_index()
-    cl.columns = ["date", "hour", "n"]
-    cb = unified_baseline(cl.assign(station="대조군", kind="하차"), cal, base_events, "대조군", "하차", mode=mode, control=ctrl,
-                          widen_groups=widen)
-    k = ctrl / cb.pivot_table(index="date", columns="hour", values="baseline_n", aggfunc="first").reindex(index=ctrl.index, columns=ctrl.columns)
-    k.loc[(method.reindex(k.index) == METHOD_CONTROL).to_numpy()] = 1.0
-    bk = base * k.reindex(index=base.index, columns=base.columns)
-    return act - bk, base, method
-
-
-def window_sum(ex, d, lo, hi):
-    if d not in ex.index:
-        return np.nan
-    v = ex.loc[d, list(range(int(lo), int(hi) + 1))].to_numpy(float)
-    return np.nan if np.isnan(v).any() else v.sum()
-
-
-# =============================================================
-# 2. 피처
-# =============================================================
-def parse_price(s):
-    nums = [int(x.replace(",", "")) for x in re.findall(r"(\d[\d,]*)\s*원", str(s or ""))]
-    nums = [n for n in nums if n > 0]
-    if nums:
-        return max(nums), min(nums)
-    if "무료" in str(s or ""):
-        return 0, 0
-    return np.nan, np.nan
-
-
-def parse_actor(name):  # 22번(13번) parse_actor_13 그대로 — 아티스트 그룹 민감도 분할에만 쓴다
-    n = str(name).strip()
-    m = re.match(r"^([A-Za-z0-9가-힣\s&]+?)(?:\s+(?:콘서트|투어|팬미팅|FANMEETING|LIVE|TOUR|월드투어|앙코르|FESTA|페스티벌)|$)", n)
-    return m.group(1).strip() if m else n[:10]
-
-
-def fill_run_days(ev):
-    """보정 추가(ADD) 행은 n_days·day_index가 없다 → 같은 행사명·공연장의 연속 날짜로 다시 센다(출처 표시)."""
-    ev = ev.copy()
-    ev["n_days_source"] = np.where(ev["n_days"].isna(), "연속 날짜로 계산(보정 추가 행)", "행사 DB")
-    miss = ev["n_days"].isna()
-    for (nm, vn), g in ev[miss].groupby(["event_name", "venue"]):
-        same = ev[(ev["event_name"] == nm) & (ev["venue"] == vn)].sort_values("date")
-        run = (same["date"].diff().dt.days != 1).cumsum()
-        for _, gg in same.groupby(run):
-            ev.loc[gg.index, "n_days"] = len(gg)
-            ev.loc[gg.index, "day_index"] = np.arange(1, len(gg) + 1)
-    return ev
-
-
-def weather():
-    rows = []
-    for y in (2023, 2024, 2025):
-        f = os.path.join(EXT, f"SURFACE_ASOS_108_HR_{y}_{y}_{y + 1}.csv")
-        try:
-            d = pd.read_csv(f, encoding="utf-8")
-        except UnicodeDecodeError:
-            d = pd.read_csv(f, encoding="cp949")
-        rows.append(d[["일시", "기온(°C)", "강수량(mm)"]])
-    w = pd.concat(rows)
-    w["t"] = pd.to_datetime(w["일시"])
-    w["date"], w["h"] = w["t"].dt.normalize(), w["t"].dt.hour
-    ev = w[w["h"].between(17, 23)]
-    rain = ev.groupby("date")["강수량(mm)"].apply(lambda s: float(s.fillna(0).sum()))   # ASOS: 빈칸 = 강수 없음(자료 규약)
-    temp = w[w["h"].between(18, 22)].groupby("date")["기온(°C)"].mean()
-    return pd.DataFrame({"rain_evening": (rain > 0).astype(int), "temp_evening": temp})
-
-
-def day_features(ev, timing, cal, kcache):
-    t = timing.copy()
-    t["date"] = pd.to_datetime(t["date"])
-    ev = ev.merge(t[["event_id", "date", "kopis_id"]], on=["event_id", "date"], how="left")
-    sched = primary_schedule(ev.drop(columns=["kopis_id"]), timing.assign(date=pd.to_datetime(timing["date"])))
-    sched["date"] = pd.to_datetime(sched["date"])
-    c = cal.set_index("date")
-    heve = holiday_eves(cal)
-    rows = []
-    for d, g in ev.groupby("date"):
-        g = g.sort_values("capacity", ascending=False)
-        p = g.iloc[0]
-        kid = p["kopis_id"] if pd.notna(p["kopis_id"]) else next((x for x in g["kopis_id"] if pd.notna(x)), np.nan)
-        pmax, pmin = parse_price(kcache.get(kid, {}).get("pcseguidance")) if pd.notna(kid) else (np.nan, np.nan)
-        sc = g["scale"].sum(min_count=1)
-        rows.append({
-            "date": d, "event_id": p["event_id"], "event_name": p["event_name"], "venue": p["venue"],
-            "event_type_raw": p["event_type"], "event_type": TYPE_MAP.get(p["event_type"], "기타"),
-            "all_event_ids": "|".join(g["event_id"]), "all_names": "|".join(g["event_name"] + "@" + g["venue"]),
-            "n_days": p["n_days"], "day_index": p["day_index"], "n_days_source": p["n_days_source"],
-            "is_first_day": int(p["day_index"] == 1), "is_last_day": int(p["day_index"] == p["n_days"]),
-            "concurrent_count": len(g), "daytype": c.loc[d, "daytype"], "dow": int(c.loc[d, "dow"]),
-            "is_weekend": int(c.loc[d, "daytype"] != "평일"), "holiday_eve": int(bool(heve.get(d, False))), "month": d.month,
-            "price_max": pmax, "price_min": pmin, "price_missing": int(np.isnan(pmax)), "kopis_id": kid,
-            "scale_day": sc, "scale_missing": int(pd.isna(sc)), "capacity_sum": g["capacity"].sum(min_count=1),
-            "is_concert_like": int(any(x in CONCERT_TYPES for x in g["event_type"].dropna())),
-            "has_outdoor_event": int(any(v in OUTDOOR_VENUES for v in g["venue"].fillna(""))),
-            "actor": parse_actor(p["event_name"])})
-    de = pd.DataFrame(rows).merge(sched[["date", "scheduled_end"]], on="date", how="left")
-    de["sched_end_missing"] = de["scheduled_end"].isna().astype(int)
-    de["season"] = de["month"].map(lambda m: "겨울" if m in (12, 1, 2) else "봄" if m in (3, 4, 5) else "여름" if m in (6, 7, 8) else "가을")
-    return de
-
-
-def event_groups(de):
-    """같은 event_id 또는 같은 (행사명, 공연장)을 공유하는 날을 한 그룹으로 (union-find)."""
-    par = list(range(len(de)))
-
-    def f(i):
-        while par[i] != i:
-            par[i] = par[par[i]]
-            i = par[i]
-        return i
-    seen = {}
-    for i, r in enumerate(de.itertuples()):
-        for key in r.all_event_ids.split("|") + r.all_names.split("|"):
-            if key in seen:
-                par[f(i)] = f(seen[key])
-            else:
-                seen[key] = i
-    return np.array([f(i) for i in range(len(de))])
-
-
-# =============================================================
-# 3. 모델
-# =============================================================
-CAT = ["venue", "event_type", "daytype", "season"]
-NUM = ["n_days", "day_index", "is_first_day", "is_last_day", "concurrent_count", "holiday_eve", "month", "rain_evening",
-       "temp_evening", "price_max", "price_min", "price_missing", "scale_day", "scale_missing", "scheduled_end", "sched_end_missing"]
-NUM_NOSCALE = [c for c in NUM if c not in ("scale_day", "scale_missing")]
-
-
-def pinball(y, q, tau):
-    e = np.asarray(y, float) - np.asarray(q, float)
-    return np.mean(np.maximum(tau * e, (tau - 1) * e))
-
-
-def monotone(Q):
-    arr = np.sort(np.column_stack([Q[q] for q in QS]), axis=1)
-    return {q: arr[:, i] for i, q in enumerate(QS)}
-
-
-class CellModel:
-    """(a) 공연장 × 유형 셀의 학습 행사일 경험 분위수. 셀 5일 미만 → 공연장 → 전체 순으로 대체."""
-    name = "(a) 공연장 × 유형 기준"
-
-    def fit(self, tr):
-        self.tabs = [(["venue", "event_type"], tr.groupby(["venue", "event_type"])["y"]), (["venue"], tr.groupby("venue")["y"])]
-        self.all = tr["y"]
-        return self
-
-    def predict(self, te):
-        out = {q: np.full(len(te), np.nan) for q in QS}
-        self.level = np.array(["전체"] * len(te), dtype=object)
-        for i, r in enumerate(te.itertuples()):
-            vals = None
-            for keys, grp in self.tabs:
-                k = tuple(getattr(r, c) for c in keys)
-                k = k if len(k) > 1 else k[0]
-                if k in grp.groups and len(grp.get_group(k)) >= 5:
-                    vals, self.level[i] = grp.get_group(k), "×".join(keys)
-                    break
-            vals = self.all if vals is None else vals
-            for q in QS:
-                out[q][i] = vals.quantile(q)
-        return out
-
-
-def design(df, cats, num_cols, stats=None):
-    X = df[num_cols].astype(float).copy()
-    if stats is None:
-        stats = {"med": X.median(), "mu": None, "sd": None, "cats": cats}
-    X = X.fillna(stats["med"])            # 결측은 학습 중앙값 + 결측 플래그(price_missing·scale_missing·sched_end_missing)
-    for c in ("price_max", "price_min", "scale_day"):
-        if c in X:
-            X[c] = np.log1p(X[c].clip(lower=0))
-    if stats["mu"] is None:
-        stats["mu"], stats["sd"] = X.mean(), X.std().replace(0, 1)
-    X = (X - stats["mu"]) / stats["sd"]
-    for c, levels in stats["cats"].items():
-        for lv in levels[1:]:   # 첫 수준이 기준
-            X[f"{c}={lv}"] = (df[c] == lv).astype(float).to_numpy()
-    return X, stats
-
-
-class GLMModel:
-    """(b) 포아송 회귀(로그 링크, y<0은 0으로 잘라 학습) + 분위수 = μ × (학습 표본 y/μ 비율의 경험 분위수)."""
-    name = "(b) 포아송 회귀"
-
-    def __init__(self, alpha=GLM_ALPHA, num_cols=None):
-        self.alpha, self.num_cols = alpha, num_cols or NUM
-
-    def fit(self, tr):
-        from sklearn.linear_model import PoissonRegressor
-        cats = {c: sorted(tr[c].unique()) for c in CAT}
-        X, self.stats = design(tr, cats, self.num_cols)
-        self.cols = X.columns
-        self.m = PoissonRegressor(alpha=self.alpha, max_iter=3000).fit(X, tr["y"].clip(lower=0))
-        mu = self.m.predict(X)
-        r = tr["y"].to_numpy() / np.maximum(mu, 1.0)
-        self.rq = {q: np.quantile(r, q) for q in QS}
-        return self
-
-    def predict(self, te):
-        X, _ = design(te, self.stats["cats"], self.num_cols, self.stats)
-        mu = self.m.predict(X[self.cols])
-        self.mu = mu
-        return monotone({q: mu * self.rq[q] for q in QS})
-
-
-class LGBModel:
-    """(c) LightGBM 분위수 회귀 0.5·0.8·0.9 (분위수 교차는 정렬로 막음)."""
-    name = "(c) LightGBM 분위수"
-
-    def __init__(self, params=None, num_cols=None, cat_cols=None):
-        self.params, self.num_cols, self.cat_cols = {**LGB_BASE, **(params or {})}, num_cols or NUM, cat_cols or CAT
-
-    def X(self, df):
-        X = df[self.num_cols].astype(float).copy()
-        for c in self.cat_cols:
-            X[c] = pd.Categorical(df[c].astype(object), categories=self.cats[c])
-        return X
-
-    def fit(self, tr):
-        import lightgbm as lgb
-        self.cats = {c: sorted(tr[c].unique()) for c in self.cat_cols}
-        X = self.X(tr)
-        self.m = {q: lgb.LGBMRegressor(objective="quantile", alpha=q, **self.params).fit(X, tr["y"]) for q in QS}
-        return self
-
-    def predict(self, te):
-        X = self.X(te)
-        return monotone({q: self.m[q].predict(X) for q in QS})
 
 
 F22 = ["delta_hours_from_start", "hour", "baseline_n", "scale_total", "hours_since_expected_end", "season_code", "slot_2h",
@@ -360,110 +91,6 @@ class Hourly22:
         p = s.reindex(te["date"]).to_numpy()
         return {q: p for q in QS}
 
-
-# =============================================================
-# 4. 분할·평가
-# =============================================================
-def splits_group(groups, k=5, seed=SEED):
-    from sklearn.model_selection import GroupKFold
-    return list(GroupKFold(n_splits=k, shuffle=True, random_state=seed).split(np.zeros(len(groups)), groups=groups))
-
-
-def splits_time(dates, groups):
-    """시간순 확장 창: 2023년 3분기 ~ 2024년 4분기를 차례로 시험 접기로, 그 이전 날만 학습(시험 접기와 같은 그룹은 학습에서 뺌)."""
-    out = []
-    q = pd.PeriodIndex(dates, freq="Q")
-    for per in pd.period_range("2023Q3", "2024Q4", freq="Q"):
-        te = np.where(q == per)[0]
-        tr = np.where((dates < per.start_time) & ~np.isin(groups, groups[te]))[0]
-        if len(te) and len(tr):
-            out.append((tr, te))
-    return out
-
-
-def run_cv(model_fn, df, folds):
-    P = {q: np.full(len(df), np.nan) for q in QS}
-    for tr, te in folds:
-        m = model_fn().fit(df.iloc[tr])
-        pr = m.predict(df.iloc[te])
-        for q in QS:
-            P[q][te] = pr[q]
-    return P
-
-
-def metric_row(y, P, sel):
-    y = np.asarray(y, float)[sel]
-    Q = {q: np.asarray(P[q], float)[sel] for q in QS}
-    ok = ~np.isnan(Q[0.8])
-    y, Q = y[ok], {q: v[ok] for q, v in Q.items()}
-    return {"평가일수": int(ok.sum()), "0.8 분위수 손실": pinball(y, Q[0.8], 0.8), "0.5 분위수 손실": pinball(y, Q[0.5], 0.5),
-            "0.9 분위수 손실": pinball(y, Q[0.9], 0.9), "0.8 분위수 피복률(%)": np.mean(y <= Q[0.8]) * 100,
-            "0.9 분위수 피복률(%)": np.mean(y <= Q[0.9]) * 100,
-            "과소예측 비율(%, 실제 > 0.8 분위수)": np.mean(y > Q[0.8]) * 100,
-            "큰 과소예측 비율(%, 실제 > 0.9 분위수)": np.mean(y > Q[0.9]) * 100,
-            "MAE(0.5 분위수)": np.mean(np.abs(y - Q[0.5]))}
-
-
-def segments(df):
-    return {"전체": np.ones(len(df), bool), "평일": (df["is_weekend"] == 0).to_numpy(), "주말·공휴일": (df["is_weekend"] == 1).to_numpy()}
-
-
-# =============================================================
-# 5. 시간 분포
-# =============================================================
-def delay_lr():
-    """03_exit_window(23b) 지연 모델을 같은 입력·같은 식으로 다시 맞춘다(학습 = 2023~2024 신호일, 예정 종료 시각 있는 날)."""
-    from sklearn.linear_model import LogisticRegression
-    ew = pd.read_csv(os.path.join(OUT, "23b_exit_windows_v2.csv"))
-    dd = ew[ew["signal"].astype(bool) & ew["scheduled_end"].notna()].copy()
-    dd["weekend"] = dd["weekend"].astype(bool)
-    dd["cls"] = dd["delay_bucket"].map(delay_class)
-    dd["is_kspo"] = (dd["venue"] == "KSPO DOME").astype(int)
-    tr = dd[pd.to_datetime(dd["date"]).dt.year < 2025]
-    X = lambda x: np.column_stack([x["scheduled_end"], x["weekend"].astype(int), x["is_kspo"]])
-    lr = LogisticRegression(max_iter=2000, C=1.0).fit(X(tr), tr["cls"])
-    ref = pd.read_csv(os.path.join(OUT, "23b_delay_model_probs.csv"))
-    rr = ref.assign(weekend=ref["weekend"].astype(bool), is_kspo=(ref["venue"] == "KSPO DOME").astype(int))
-    diff = np.abs(lr.predict_proba(X(rr)) - rr[[f"P(피크=예정종료버킷{c:+d})" for c in lr.classes_]].to_numpy()).max()
-    return lr, X, diff
-
-
-def hour_profile(ex, ew_dev):
-    """학습 기간 신호일의 퇴장 구간 안 시간대 비율(피크 시간 기준 상대 위치별 평균, 양의 초과만)."""
-    acc = {}
-    for r in ew_dev.itertuples():
-        if r.date not in ex.index:
-            continue
-        hrs = list(range(int(r.exit_start_hour), int(r.exit_end_hour) + 1))
-        v = np.clip(ex.loc[r.date, hrs].to_numpy(float), 0, None)
-        if np.isnan(v).any() or v.sum() <= 0:
-            continue
-        for h, x in zip(hrs, v / v.sum()):
-            acc.setdefault(h - int(r.exit_peak_hour), []).append(x)
-    n = len(ew_dev)
-    prof = pd.Series({o: np.sum(v) / n for o, v in acc.items()}).sort_index()
-    return prof / prof.sum()
-
-
-def hour_split(sched_end, weekend, is_kspo, venue, daytype, lr, X, prof, peak_emp):
-    if pd.notna(sched_end):
-        eb = int(np.floor(sched_end))
-        p = lr.predict_proba(X(pd.DataFrame({"scheduled_end": [sched_end], "weekend": [weekend], "is_kspo": [is_kspo]})))[0]
-        peak = {}
-        for c, pc in zip(lr.classes_, p):
-            h = int(np.clip(eb + c, EVENING[0], EVENING[-1]))
-            peak[h] = peak.get(h, 0) + pc
-        src = "지연 모델(예정 종료 시각)"
-    else:
-        key = (venue, daytype)
-        peak, src = (peak_emp[key], "경험 분포(공연장×요일유형)") if key in peak_emp else (peak_emp[("*", daytype)], "경험 분포(요일유형)")
-    share = {h: 0.0 for h in EVENING}
-    for h, ph in peak.items():
-        for o, s in prof.items():
-            if h + o in share:
-                share[h + o] += ph * s
-    tot = sum(share.values())
-    return {h: v / tot for h, v in share.items()}, src, peak
 
 
 # =============================================================
@@ -509,7 +136,8 @@ def main():
     test = use[use["year"] == TEST_YEAR].reset_index(drop=True)
 
     # ---- 22번 시간대별 데이터
-    params13 = {**json.load(open(os.path.join(OUT, "hyperparameter_best_params.json"), encoding="utf-8")), "n_jobs": 1}
+    # 팀장 13번 산출은 항상 정기세션/outputs/에 있다(NEXUS_OUT과 무관, 읽기만)
+    params13 = {**json.load(open(os.path.join(paths.ROOT, "outputs", "hyperparameter_best_params.json"), encoding="utf-8")), "n_jobs": 1}
     longf = lambda w, name: w.rename_axis(index="date", columns="hour").reset_index().melt(id_vars="date", var_name="hour", value_name=name)
     hh = longf(ex_p, "excess").merge(longf(base_p, "baseline_n"), on=["date", "hour"], how="left")
     hh["hour"] = hh["hour"].astype(int)
@@ -640,6 +268,11 @@ def main():
     for dt, gg in pk.groupby("daytype"):
         peak_emp[("*", dt)] = gg["exit_peak_hour"].value_counts(normalize=True).to_dict()
     final = final_fn().fit(dev)
+    import joblib   # 27번 파이프라인(common/pipeline.py)이 불러 쓰는 총량 모델: 메인 (c)와 대안 (a)
+    joblib.dump({"메인": {"이름": adopted, "모델": final, "이동": shift}, "대안": {"이름": "(a) 공연장 × 유형 기준", "모델": CellModel().fit(dev),
+                 "이동": {q: 0.0 for q in QS}}, "학습": "2023~2024 전체", "피처": NUM + CAT,
+                 "시간분포": {"지연모델": lr, "상대위치비율": prof, "피크경험분포": peak_emp}},
+                os.path.join(OUT, "stage2_models.joblib"))
     med = dev[NUM].median()
     examples = [
         ("평일 KSPO DOME 콘서트", dict(venue="KSPO DOME", event_type="콘서트", daytype="평일", month=10, dow=4, n_days=3, day_index=1,
@@ -735,6 +368,10 @@ def report(de, use, dev, test, cmp, g, La, Lb, Lc, gain_c, adopted, L_nest, L_pr
         say("- 2025년 잠긴 테스트: 개발 실행이라 건너뜀(NEXUS_STAGE2_LOCK=1).")
     say(f"- **한계(확정):** 행사 전 공개 정보로 설명되는 몫이 작다. 접기 밖 중앙값 예측의 결정계수 {r2:.2f}, 목표값 표준편차 {np.std(y):,.0f}명 대비 "
         f"MAE {np.mean(np.abs(y - q5)):,.0f}명. 관객 수 피처를 빼면 0.8 분위수 손실이 {L_pre if not use_tuned else L_nest:,.0f} → {L_abl:,.0f}명.")
+    if ref_t is not None and len(tdf):
+        say(f"- **팀 결정(2단계 확인 후):** 사전 규칙(개발 데이터 기준)대로 (c)를 메인으로 유지하고, 2025년 결과로 모델을 바꾸지 않는다. "
+            f"단 (c)는 2025년에 (a)와 성능이 거의 같다(+{(ref_t['0.8 분위수 손실'] - tdf.set_index('구간').loc['전체', '0.8 분위수 손실']) / ref_t['0.8 분위수 손실'] * 100:.1f}%). "
+            f"결정계수가 {r2:.2f}이라 행사 전 공개 정보로 설명되는 비율이 낮다. 27번 파이프라인은 총량 모델을 바꿔 끼울 수 있게 만들고 (a)를 대안으로 둔다.")
     say("- 판단 필요: 없음(판단 규칙대로 결정). 다음 단계 선택만 남음.\n")
 
     say("| 모델 (행사 그룹 5겹, 2023~2024) | 0.8 분위수 손실 | 0.8 분위수 피복률 | 과소예측(실제 > 0.8 분위수) | MAE |")
