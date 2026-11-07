@@ -14,7 +14,6 @@
 
 실행 (프로젝트 루트에서):  python 정기세션/scripts/23b_midnight_baseline_checks.py
 """
-import importlib.util
 import os
 import sys
 import time
@@ -28,53 +27,20 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from common.baselines import METHOD_CONTROL, METHOD_WIDE, holiday_eves  # noqa: E402
 from common.control import control_series  # noqa: E402
+from common.propagation import BIG_VENUES, EXCL_METHODS, MAIN_DEF, build_panel, win_sum_all  # noqa: E402,F401
+from common import propagation as cprop  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("s23", os.path.join(ROOT, "scripts", "23_exit_window_delay.py"))
-s23 = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(s23)
-s20, s19 = s23.s20, s23.s19
-OUT, FIG = s23.OUT, s23.FIG
-ROUTES, ORIGIN = s23.ROUTES, s23.ORIGIN
-EXCL_METHODS = {METHOD_CONTROL, METHOD_WIDE}   # 전파 분석 메인에서 제외 (23번 판정 유지)
-BIG_VENUES = {"KSPO DOME", "88잔디마당"}
-MAIN_DEF = ("메인 기준선 = 같은 요일(평일 공휴일은 일요일 집단) 비행사일·공휴일 전날 제외·±140일 중앙값 "
-            "(주말은 부족 시 ±365일, 그래도 부족하면 주말 통합 참조) × 대조군(1·2·3·4·6·7호선 비환승역) 하차 보정계수 k")
-
-
-def win_sum_all(ex, code, kind, hours, d):
-    """23번 win_sum과 같되 9호선 24시 버킷을 막지 않는다 (라벨 수정 후 9호선에도 24시가 있음)."""
-    e = ex.get((code, kind))
-    if e is None or d not in e.index:
-        return np.nan
-    hh = [h for h in hours if h in e.columns]
-    if not hh:
-        return np.nan
-    v = e.loc[d, hh].to_numpy(float)
-    return np.nan if np.isnan(v).any() else v.sum()
-
-
-def build_panel(relabel_9_midnight):
-    p5, _ = s19.load_line5_all()
-    p9 = s19.load_line9_all()
-    if relabel_9_midnight:   # 9호선 00~04시 → 같은 날짜 24시 버킷 (5호선 '24시이후'와 같은 정의)
-        late = p9["hour"].between(0, 4)
-        p9 = pd.concat([p9[~late], p9[late].assign(hour=24)])
-        p9 = p9.groupby(["date", "역번호", "station_raw", "kind", "hour", "line", "station"], as_index=False)["n"].sum()
-    panel = pd.concat([p5, p9], ignore_index=True)
-    names = panel.drop_duplicates("역번호").set_index("역번호")["station"].to_dict()
-    comb = (panel[panel["역번호"].isin([ORIGIN["5호선"], ORIGIN["9호선"]])]
-            .groupby(["date", "kind", "hour"], as_index=False)["n"].sum())
-    comb["역번호"], comb["station"] = "5+9", "올림픽공원(5+9)"
-    return pd.concat([panel, comb], ignore_index=True), names
+OUT, FIG = cprop.OUT, cprop.FIG
+ROUTES, ORIGIN = cprop.ROUTES, cprop.ORIGIN
 
 
 def main():
     lines = []
     say = lambda s="": (print(s), lines.append(s))
     warnings.filterwarnings("ignore", category=RuntimeWarning)
-    _, _, cal, ev, event_dates, timing = s23.load_all()
-    ctrl, _, _ = control_series(s23.RAW, kind="하차")
-    ctrl = ctrl[[h for h in s23.HOURS if h in ctrl.columns]]
+    _, _, cal, ev, event_dates, timing = cprop.load_all()
+    ctrl, _, _ = control_series(cprop.RAW, kind="하차")
+    ctrl = ctrl[[h for h in cprop.HOURS if h in ctrl.columns]]
     c = cal.set_index("date")
     key = c["dow"].astype(int).copy()
     key[(c["is_holiday"].astype(bool)) & (key < 5)] = 6
@@ -85,8 +51,8 @@ def main():
     say(f"- **기준선 정의:** {MAIN_DEF}. 창 확대일·k 보완일은 전파 분석 메인에서 제외.")
 
     # ---------- 2-a. 9호선 00시 정의 확인 (원자료)
-    p9raw = s19.load_line9_all()
-    p5raw, _ = s19.load_line5_all()
+    p9raw = cprop.load_line9_all()
+    p5raw, _ = cprop.load_line5_all()
     o9 = p9raw[(p9raw["역번호"] == ORIGIN["9호선"]) & (p9raw["kind"] == "승차")].pivot_table(index="date", columns="hour", values="n")
     o5 = p5raw[(p5raw["역번호"] == ORIGIN["5호선"]) & (p5raw["kind"] == "승차")].pivot_table(index="date", columns="hour", values="n")
     d0 = pd.DataFrame({"h0": o9[0], "h23": o9[23], "h24_5": o5[24]})
@@ -113,36 +79,36 @@ def main():
     for tag, relabel in [("수정 전", False), ("수정 후", True)]:
         print(f"[{tag}] 패널·기준선 계산...")
         panel, names = build_panel(relabel)
-        ex_u, base_u, method = s23.unified_excess(panel, cal, event_dates, ctrl)
-        wides = s23.wides_of(panel)
-        ex_uk = s23.unified_k_excess(wides, base_u, method, cal, event_dates, ctrl)
-        ex_4 = s23.combo4_excess(wides, cal, event_dates, ctrl) if not relabel else None
-        s23.win_sum = s23.win_sum if not relabel else win_sum_all
-        ew = s23.exit_windows(ex_uk, method, cal, event_dates)
-        res[tag] = dict(panel=panel, names=names, ex_uk=ex_uk, ex_4=ex_4, method=method, ew=ew, win_sum=s23.win_sum)
+        ex_u, base_u, method = cprop.unified_excess(panel, cal, event_dates, ctrl)
+        wides = cprop.wides_of(panel)
+        ex_uk = cprop.unified_k_excess(wides, base_u, method, cal, event_dates, ctrl)
+        ex_4 = cprop.combo4_excess(wides, cal, event_dates, ctrl) if not relabel else None
+        cprop.win_sum = cprop.win_sum if not relabel else win_sum_all
+        ew = cprop.exit_windows(ex_uk, method, cal, event_dates)
+        res[tag] = dict(panel=panel, names=names, ex_uk=ex_uk, ex_4=ex_4, method=method, ew=ew, win_sum=cprop.win_sum)
     orig_win_sum = res["수정 전"]["win_sum"]
     names = res["수정 후"]["names"]
-    segs = s20.segment_codes(names)
+    segs = cprop.segment_codes(names)
     method = res["수정 후"]["method"]
     meth = method.reindex(ev_in)
 
     # ---------- 1. 통일×k vs ④ (평일, 라벨 수정 전 — 기준선만 다름)
-    s23.win_sum = orig_win_sum
+    cprop.win_sum = orig_win_sum
     wd_days = [d for d in ev_in if dow_of[d] < 5 and not hol_eve[d]]
     say("\n## 2. 메인 기준선(통일×k) vs 20번 조합 ④ — 평일 행사일, 고정 21~23시 기점 ΔB")
     say("| 노선 | 행사일 | ④ 중앙값 | 통일×k 중앙값 | 일별 차이 중앙값 | 일별 절대 차이 중앙값 | 일치 일수(±0.5명) |")
     say("|---|---|---|---|---|---|---|")
     for line in ["9호선", "5호선"]:
-        a = np.array([s23.win_sum(res["수정 전"]["ex_4"], ORIGIN[line], "승차", s23.FIXED_B, d) for d in wd_days])
-        b = np.array([s23.win_sum(res["수정 전"]["ex_uk"], ORIGIN[line], "승차", s23.FIXED_B, d) for d in wd_days])
+        a = np.array([cprop.win_sum(res["수정 전"]["ex_4"], ORIGIN[line], "승차", cprop.FIXED_B, d) for d in wd_days])
+        b = np.array([cprop.win_sum(res["수정 전"]["ex_uk"], ORIGIN[line], "승차", cprop.FIXED_B, d) for d in wd_days])
         ok = ~np.isnan(a) & ~np.isnan(b)
         dd = b[ok] - a[ok]
         say(f"| {line} | {ok.sum()} | {np.median(a[ok]):,.0f} | {np.median(b[ok]):,.0f} | {np.median(dd):+,.1f} | {np.median(np.abs(dd)):,.1f} | "
             f"{int((np.abs(dd) <= 0.5).sum())} |")
     pool_wd = [d for d in c.index if dow_of[d] < 5 and d not in evs and not hol_eve[d]]
     cmp4 = pd.concat([
-        s23.propagate(res["수정 전"]["ex_4"], segs, names, wd_days, {}, "fixed", pool_wd, dow_of, "평일 ④ 고정 21~24시"),
-        s23.propagate(res["수정 전"]["ex_uk"], segs, names, wd_days, {}, "fixed", pool_wd, dow_of, "평일 통일×k 고정 21~24시")])
+        cprop.propagate(res["수정 전"]["ex_4"], segs, names, wd_days, {}, "fixed", pool_wd, dow_of, "평일 ④ 고정 21~24시"),
+        cprop.propagate(res["수정 전"]["ex_uk"], segs, names, wd_days, {}, "fixed", pool_wd, dow_of, "평일 통일×k 고정 21~24시")])
     e4 = cmp4.groupby(["분석", "경로"], sort=False).last()["누적R"].unstack(0)
     say("- 경로 끝 누적 R (고정 21~24시): " + "; ".join(f"{r.split(' ')[0]} {r.split(' ')[1]} ④ {v.iloc[0]:.3f} / 통일×k {v.iloc[1]:.3f}"
                                                 for r, v in e4.iterrows()))
@@ -168,7 +134,7 @@ def main():
     for _, r in k23.sort_values("date").iterrows():
         say(f"| {r['date']} | {fmt(r, '전')} | {r['exit_peak_hour_전']:.0f}시 | {r['coverage_전']:.0%} | {fmt(r, '후')} | "
             f"{r['exit_peak_hour_후']:.0f}시 | {r['coverage_후']:.0%} |")
-    sched = s23.primary_schedule(ev, timing)
+    sched = cprop.primary_schedule(ev, timing)
     ew1 = ew1.merge(sched, on="date", how="left")
     ew1["delay_bucket"] = ew1["exit_peak_hour"] - np.floor(ew1["scheduled_end"])
     ew1["delay_hours_cont"] = (ew1["exit_peak_hour"] + 0.5) - ew1["scheduled_end"]
@@ -176,7 +142,7 @@ def main():
     ew1.to_csv(os.path.join(OUT, "23b_exit_windows_v2.csv"), index=False, encoding="utf-8-sig")
 
     # ---------- 2-c. 라벨 수정 효과: 누적 R (메인 기준선)
-    s23.win_sum = win_sum_all
+    cprop.win_sum = win_sum_all
     windows = {pd.Timestamp(r["date"]): (int(r["exit_start_hour"]), int(r["exit_end_hour"])) for _, r in ew1[ew1["signal"].astype(bool)].iterrows()}
     win0 = {pd.Timestamp(r["date"]): (int(r["exit_start_hour"]), int(r["exit_end_hour"])) for _, r in ew0[ew0["signal"].astype(bool)].iterrows()}
     we_main = [d for d in ev_in if dow_of[d] >= 5 and meth[d] not in EXCL_METHODS]
@@ -184,28 +150,28 @@ def main():
     pool_we = [d for d in c.index if dow_of[d] >= 5 and d not in evs and method.get(d) not in EXCL_METHODS]
     sched_missing = set(pd.to_datetime(sched.loc[sched["schedule_missing"], "date"]))
     print("[전파] 부트스트랩...")
-    s23.win_sum = orig_win_sum
+    cprop.win_sum = orig_win_sum
     before = pd.concat([
-        s23.propagate(res["수정 전"]["ex_uk"], segs, names, wd_days, win0, "exit", pool_wd, dow_of, "평일 메인 퇴장 구간 (라벨 수정 전)"),
-        s23.propagate(res["수정 전"]["ex_uk"], segs, names, we_main, win0, "exit", pool_we, dow_of, "주말 메인 퇴장 구간 (라벨 수정 전)")])
-    s23.win_sum = win_sum_all
+        cprop.propagate(res["수정 전"]["ex_uk"], segs, names, wd_days, win0, "exit", pool_wd, dow_of, "평일 메인 퇴장 구간 (라벨 수정 전)"),
+        cprop.propagate(res["수정 전"]["ex_uk"], segs, names, we_main, win0, "exit", pool_we, dow_of, "주말 메인 퇴장 구간 (라벨 수정 전)")])
+    cprop.win_sum = win_sum_all
     ex1 = res["수정 후"]["ex_uk"]
     after = pd.concat([
-        s23.propagate(ex1, segs, names, wd_days, windows, "exit", pool_wd, dow_of, "평일 메인 퇴장 구간"),
-        s23.propagate(ex1, segs, names, wd_days, windows, "fixed", pool_wd, dow_of, "평일 메인 고정 21~24시"),
-        s23.propagate(ex1, segs, names, [d for d in wd_days if d not in sched_missing], windows, "exit", pool_wd, dow_of, "평일 메인 퇴장 구간, 일정 missing 제외"),
-        s23.propagate(ex1, segs, names, we_main, windows, "exit", pool_we, dow_of, "주말 메인 퇴장 구간"),
-        s23.propagate(ex1, segs, names, we_all, windows, "exit", pool_we, dow_of, "주말 퇴장 구간, 보완 기준선 날 포함 (민감도)")])
+        cprop.propagate(ex1, segs, names, wd_days, windows, "exit", pool_wd, dow_of, "평일 메인 퇴장 구간"),
+        cprop.propagate(ex1, segs, names, wd_days, windows, "fixed", pool_wd, dow_of, "평일 메인 고정 21~24시"),
+        cprop.propagate(ex1, segs, names, [d for d in wd_days if d not in sched_missing], windows, "exit", pool_wd, dow_of, "평일 메인 퇴장 구간, 일정 missing 제외"),
+        cprop.propagate(ex1, segs, names, we_main, windows, "exit", pool_we, dow_of, "주말 메인 퇴장 구간"),
+        cprop.propagate(ex1, segs, names, we_all, windows, "exit", pool_we, dow_of, "주말 퇴장 구간, 보완 기준선 날 포함 (민감도)")])
     prop = pd.concat([before, after], ignore_index=True)
     lam_rows = []
     for lab, days, pool in [("평일 메인 퇴장 구간", wd_days, pool_wd), ("주말 메인 퇴장 구간", we_main, pool_we)]:
         for line in ["9호선", "5호선"]:
-            lam_rows.append({"분석": lab, "노선": line, **s23.lambda_ratio(ex1, days, windows, pool, dow_of, "exit", line)})
+            lam_rows.append({"분석": lab, "노선": line, **cprop.lambda_ratio(ex1, days, windows, pool, dow_of, "exit", line)})
     lam = pd.DataFrame(lam_rows)
     lam.to_csv(os.path.join(OUT, "23b_lambda.csv"), index=False, encoding="utf-8-sig")
     lmap = {(r["분석"], r["노선"]): r["λ"] for _, r in lam.iterrows()}
     prop["λ"] = [lmap.get((a.split(",")[0], ROUTES[r][0]), np.nan) for a, r in zip(prop["분석"], prop["경로"])]
-    prop["누적R/λ"] = np.where(prop["λ"] < s23.LAMBDA_OK, prop["누적R"] / prop["λ"], prop["누적R"])
+    prop["누적R/λ"] = np.where(prop["λ"] < cprop.LAMBDA_OK, prop["누적R"] / prop["λ"], prop["누적R"])
     prop.to_csv(os.path.join(OUT, "23b_propagation.csv"), index=False, encoding="utf-8-sig")
     say("\n## 4. 경로 끝 누적 R — 메인 기준선, 9호선 24시 라벨 수정 전후")
     cols = list(dict.fromkeys(prop["분석"]))
@@ -225,7 +191,7 @@ def main():
     say("|---|---|---|---|")
     for _, r in lam.iterrows():
         say(f"| {r['분석']} | {r['노선']} | {r['λ']:.3f} [{r['λ_CI95_하']:.3f}, {r['λ_CI95_상']:.3f}] | "
-            + ("과소추정 5% 이내" if r["λ"] >= s23.LAMBDA_OK else f"β/λ 보정 (×{1 / r['λ']:.3f})") + " |")
+            + ("과소추정 5% 이내" if r["λ"] >= cprop.LAMBDA_OK else f"β/λ 보정 (×{1 / r['λ']:.3f})") + " |")
 
     # ---------- 3. 퇴장 구간 미검출일 점검
     ns = ew1[~ew1["signal"].astype(bool)].copy()
@@ -234,7 +200,7 @@ def main():
                                   관객수=("scale_total", lambda s: s.sum(min_count=1)))
     ns["date"] = pd.to_datetime(ns["date"])
     ns = ns.merge(evd, left_on="date", right_index=True, how="left")
-    pk = res["수정 후"]["ex_uk"][("5+9", "승차")][s23.EVENING]
+    pk = res["수정 후"]["ex_uk"][("5+9", "승차")][cprop.EVENING]
     ns["저녁_최대초과"] = [pk.loc[d].max() if d in pk.index else np.nan for d in ns["date"]]
     ns["전날_최대초과"] = [pk.loc[d - pd.Timedelta(days=1)].max() if d - pd.Timedelta(days=1) in pk.index else np.nan for d in ns["date"]]
     ns["다음날_최대초과"] = [pk.loc[d + pd.Timedelta(days=1)].max() if d + pd.Timedelta(days=1) in pk.index else np.nan for d in ns["date"]]
@@ -267,8 +233,8 @@ def main():
     from sklearn.linear_model import LogisticRegression
     dd = ew1[ew1["signal"].astype(bool) & ew1["scheduled_end"].notna()].copy()
     dd["weekend"] = dd["weekend"].astype(bool)
-    comp, _, ntr, nte = s23.delay_model(dd, say)
-    dd["cls"] = dd["delay_bucket"].map(s23.delay_class)
+    comp, _, ntr, nte = cprop.delay_model(dd, say)
+    dd["cls"] = dd["delay_bucket"].map(cprop.delay_class)
     dd["is_kspo"] = (dd["venue"] == "KSPO DOME").astype(int)
     dd["year"] = pd.to_datetime(dd["date"]).dt.year
     X = lambda x: np.column_stack([x["scheduled_end"], x["weekend"].astype(int), x["is_kspo"]])

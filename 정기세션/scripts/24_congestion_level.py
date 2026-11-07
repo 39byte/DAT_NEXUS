@@ -17,7 +17,6 @@
 실행 (프로젝트 루트에서):  python 정기세션/scripts/24_congestion_level.py
 """
 import glob
-import importlib.util
 import os
 import sys
 import time
@@ -30,13 +29,11 @@ T0 = time.time()
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from common.control import control_series  # noqa: E402
+from common.congestion import cong_at, load_congestion  # noqa: E402
+from common import propagation as cprop  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("s23b", os.path.join(ROOT, "scripts", "23b_midnight_baseline_checks.py"))
-s23b = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(s23b)
-s23, s20 = s23b.s23, s23b.s20
-RAW, PROC, OUT, EXT = s23.RAW, s23.PROC, s23.OUT, s23.EXT
-ROUTES, ORIGIN = s23.ROUTES, s23.ORIGIN
+RAW, PROC, OUT, EXT = cprop.RAW, cprop.PROC, cprop.OUT, cprop.EXT
+ROUTES, ORIGIN = cprop.ROUTES, cprop.ORIGIN
 
 CAP_PER_CAR = 160
 CARS = {"9호선": 6, "5호선": 8}
@@ -91,40 +88,14 @@ def tph(cnt, code, direction, hour, express=None):
 # =============================================================
 # 2. 공식 혼잡도 (5호선)
 # =============================================================
-def load_congestion():
-    rows = []
-    for f in sorted(glob.glob(os.path.join(EXT, "congestion", "*.csv"))):
-        stamp = pd.Timestamp(os.path.basename(f).split("_")[-1][:8])
-        if stamp > PERIOD_END + pd.Timedelta(days=62):   # 분석 기간(2023~2025) 분기만
-            continue
-        for enc in ["utf-8-sig", "cp949"]:
-            try:
-                d = pd.read_csv(f, encoding=enc); break
-            except UnicodeDecodeError:
-                continue
-        d = d[d["호선"].astype(str).str.extract(r"(\d+)")[0] == "5"].copy()   # 2025년부터 '5호선' 표기
-        d["분기"] = stamp.date()
-        rows.append(d)
-    c = pd.concat(rows, ignore_index=True)
-    slots = [k for k in c.columns if "시" in k and "분" in k]
-    for k in slots:
-        c[k] = pd.to_numeric(c[k].astype(str).str.strip(), errors="coerce")
-    c["역번호"] = pd.to_numeric(c["역번호"], errors="coerce")
-    return c, slots
-
-
-def cong_at(c, code, updn, daytype, hour):
-    x = c[(c["역번호"] == code) & (c["상하구분"] == updn) & (c["요일구분"] == daytype)]
-    cols = [k for k in [f"{hour}시00분", f"{hour}시30분"] if k in x.columns]
-    return float(x[cols].mean(axis=1).mean()) if len(x) and cols else np.nan
 
 
 def main():
     lines = []
     say = lambda s="": (print(s), lines.append(s))
     warnings.filterwarnings("ignore")
-    names = s23b.build_panel(True)[1]
-    segs = s20.segment_codes(names)
+    names = cprop.build_panel(True)[1]
+    segs = cprop.segment_codes(names)
 
     # ---------- 1. 운행 횟수
     t23 = load_tt(TT23, "utf-8-sig")
@@ -182,7 +153,7 @@ def main():
         "급행이 빠지므로 직접 비교하지 않는다(24_headways_by_station.csv).")
 
     # ---------- 2. 공식 혼잡도
-    cong, slots = load_congestion()
+    cong, slots = load_congestion(EXT, PERIOD_END)
     m_up = cong[(cong["역번호"] == 2561)].groupby("상하구분")[[k for k in slots if k.startswith("7시")]].mean().mean(axis=1)
     up_label = m_up.idxmax()   # 종점 마천에서 값이 있는 쪽 = 마천 출발 = 방화 방면
     dn_label = [u for u in cong["상하구분"].unique() if u != up_label][0]
@@ -212,19 +183,19 @@ def main():
     ew = pd.read_csv(os.path.join(OUT, "23b_exit_windows_v2.csv"), encoding="utf-8-sig", parse_dates=["date"])
     # 기점 피크 시간 ΔB (메인 기준선, 9호선 24시 라벨 수정 후) — 기점 두 역만 다시 계산
     print("[ΔB] 기점 피크 시간 초과 승차 계산...")
-    panel, _ = s23b.build_panel(True)
-    _, _, cal, ev, event_dates, _ = s23.load_all()
+    panel, _ = cprop.build_panel(True)
+    _, _, cal, ev, event_dates, _ = cprop.load_all()
     ctrl, _, _ = control_series(RAW, kind="하차")
-    ctrl = ctrl[[h for h in s23.HOURS if h in ctrl.columns]]
+    ctrl = ctrl[[h for h in cprop.HOURS if h in ctrl.columns]]
     sub = panel[panel["역번호"].isin([ORIGIN["9호선"], ORIGIN["5호선"]]) & (panel["kind"] == "승차")]
-    ex_u, base_u, method = s23.unified_excess(sub, cal, event_dates, ctrl)
-    ex_uk = s23.unified_k_excess(s23.wides_of(sub), base_u, method, cal, event_dates, ctrl)
+    ex_u, base_u, method = cprop.unified_excess(sub, cal, event_dates, ctrl)
+    ex_uk = cprop.unified_k_excess(cprop.wides_of(sub), base_u, method, cal, event_dates, ctrl)
     c_ = cal.set_index("date")
     key = c_["dow"].astype(int).copy(); key[(c_["is_holiday"].astype(bool)) & (key < 5)] = 6
     sig = ew[ew["signal"].astype(bool)].copy()
     sig["주중주말"] = np.where(sig["date"].map(key) >= 5, "주말", "평일")
     sig["meth"] = sig["date"].map(method)
-    sig = sig[~sig["meth"].isin(s23b.EXCL_METHODS) | (sig["주중주말"] == "평일")]
+    sig = sig[~sig["meth"].isin(cprop.EXCL_METHODS) | (sig["주중주말"] == "평일")]
     for line in ["9호선", "5호선"]:
         e = ex_uk[(ORIGIN[line], "승차")]
         sig[f"ΔB_피크_{line}"] = [e.loc[d, int(h)] if d in e.index and int(h) in e.columns else np.nan for d, h in zip(sig["date"], sig["exit_peak_hour"])]
@@ -258,7 +229,7 @@ def main():
                     end_code = seg[-1]
                     link_code = codes_r[codes_r.index(end_code) - 1] if end_code in terminals else end_code
                     R = float(g.iloc[i]["누적R"])
-                    Rl = max(0.0, R / lam_v if lam_v < s23.LAMBDA_OK else R)   # 하차는 음수일 수 없음
+                    Rl = max(0.0, R / lam_v if lam_v < cprop.LAMBDA_OK else R)   # 하차는 음수일 수 없음
                     seg_codes = [cc for cc in seg if cc not in terminals] or [link_code]
                     if line == "9호선":   # 9호선은 구간 직전 역도 포함 (같은 방향, 급행 통과 행 누락 보정)
                         seg_codes = [codes_r[codes_r.index(seg[0]) - 1]] + seg_codes
@@ -276,7 +247,7 @@ def main():
                             c0 = cong_at(cong, link_code, lab[dirc], "평일", hpk)
                         else:
                             c0 = np.nanmean([cong_at(cong, link_code, lab[dirc], d, hpk) for d in ["토요일", "일요일"]])
-                    rows.append({"요일": wk, "피크시간": hpk, "경로": rname, "구간": s20.seg_label(names, seg), "구간끝역": names[end_code],
+                    rows.append({"요일": wk, "피크시간": hpk, "경로": rname, "구간": cprop.seg_label(names, seg), "구간끝역": names[end_code],
                                  "용량·평상시혼잡도_기준역": names[link_code] + (" (종착역 직전 출발 링크)" if link_code != end_code else ""),
                                  "방향비율_출처": slab, "s": s_, "ΔB_피크(명/시)": dB, "λ": lam_v, "누적R": R, "누적R/λ": Rl,
                                  "ΔL_개찰구반영(명/시)": L_gate, "ΔL_하차없음(명/시)": L_hi, "시간당_통과열차": n_tr, "시간당_용량(명)": cap,
@@ -344,7 +315,7 @@ def main():
         "삼성중앙·언주에 급행 통과 행이 빠져 있어(평일판에는 있음) 그 역만 세면 절반으로 과소 집계되기 때문이다(통과열차_보정 열).")
     head = (f"# 24번 보고서 — Phase C 준비: 운행 횟수, 공식 혼잡도, 행사일 링크 혼잡도 범위\n\n"
             f"- 실행: `python 정기세션/scripts/24_congestion_level.py`\n- 걸린 시간: {time.time() - T0:.0f}초\n"
-            f"- {s23b.MAIN_DEF}\n")
+            f"- {cprop.MAIN_DEF}\n")
     with open(os.path.join(OUT, "24_report.md"), "w", encoding="utf-8") as f:
         f.write(head + "\n" + "\n".join(lines) + "\n")
     print(f"\n저장: outputs/24_report.md, 24_link_congestion.csv, 24_headways_by_station.csv, data/processed/headways_template.csv "

@@ -12,7 +12,6 @@
 
 실행 (프로젝트 루트):  python 정기세션/scripts/30_dong_od_event_flows.py
 """
-import importlib.util
 import os
 import sys
 import time
@@ -26,12 +25,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from common.baselines import METHOD_DOW, unified_baseline  # noqa: E402
 from common.control import control_series  # noqa: E402
+from common.od import daily_excess  # noqa: E402
+from common import propagation as cprop  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("s23b", os.path.join(ROOT, "scripts", "23b_midnight_baseline_checks.py"))
-s23b = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(s23b)
-s23 = s23b.s23
-PROC, OUT = s23.PROC, s23.OUT
+PROC, OUT = cprop.PROC, cprop.OUT
 ODD = os.path.join(PROC, "od")
 TARGET = {"오륜동", "방이2동"}
 SEOUL_GU = ["종로구", "중구", "용산구", "성동구", "광진구", "동대문구", "중랑구", "성북구", "강북구", "도봉구", "노원구", "은평구", "서대문구",
@@ -39,24 +36,6 @@ SEOUL_GU = ["종로구", "중구", "용산구", "성동구", "광진구", "동�
 SEOUL_JUNG_DONG = {"소공동", "회현동", "명동", "필동", "장충동", "광희동", "을지로동", "신당동", "다산동", "약수동", "청구동", "신당5동",
                    "동화동", "황학동", "중림동"}
 AUX_R = 0.8
-
-
-def daily_excess(series_df, cal, base_events, ctrl_daily):
-    """series_df: date × 이름 (일 합계). 통일 기준선 × k (k = 서울 총량 / 그 기준선)."""
-    def to_panel(s, name):
-        return pd.DataFrame({"date": s.index, "station": name, "kind": "합계", "hour": 0, "n": s.to_numpy()})
-    cpan = to_panel(ctrl_daily, "서울총량")
-    cw = ctrl_daily.to_frame(0)
-    cb = unified_baseline(cpan, cal, base_events, "서울총량", "합계", mode="symmetric", control=cw)
-    k = (ctrl_daily / cb.set_index("date")["baseline_n"]).rename("k")
-    out, meth = {}, None
-    for name in series_df.columns:
-        b = unified_baseline(to_panel(series_df[name], name), cal, base_events, name, "합계", mode="symmetric", control=cw)
-        b = b.set_index("date")
-        kk = k.reindex(b.index).where(b["baseline_method"] != "주말통합×대조군k", 1.0)
-        out[name] = b["actual_n"] - b["baseline_n"] * kk
-        meth = b["baseline_method"]
-    return pd.DataFrame(out), meth, k
 
 
 def main():
@@ -85,12 +64,12 @@ def main():
     exd, _, _ = daily_excess(destm, cal, base_events, tot["총_승객수"])
 
     # 승하차 패널: 올림픽공원(5+9) 일별·퇴장 구간 초과 승차 (메인 기준선)
-    panel, _ = s23b.build_panel(True)
-    ctrl, _, _ = control_series(s23.RAW, kind="하차")
-    ctrl = ctrl[[h for h in s23.HOURS if h in ctrl.columns]]
+    panel, _ = cprop.build_panel(True)
+    ctrl, _, _ = control_series(cprop.RAW, kind="하차")
+    ctrl = ctrl[[h for h in cprop.HOURS if h in ctrl.columns]]
     sub = panel[(panel["역번호"] == "5+9") & (panel["kind"] == "승차")]
-    ex_u, base_u, method = s23.unified_excess(sub, cal, base_events, ctrl)
-    ex59 = s23.unified_k_excess(s23.wides_of(sub), base_u, method, cal, base_events, ctrl)[("5+9", "승차")]
+    ex_u, base_u, method = cprop.unified_excess(sub, cal, base_events, ctrl)
+    ex59 = cprop.unified_k_excess(cprop.wides_of(sub), base_u, method, cal, base_events, ctrl)[("5+9", "승차")]
     ewin = pd.read_csv(os.path.join(OUT, "25b_exit_windows_v3.csv"), parse_dates=["date"])
     win = {r["date"]: (int(r["exit_start_hour"]), int(r["exit_end_hour"])) for _, r in ewin[ewin["signal"].astype(bool)].iterrows()}
     p_even = ex59[[h for h in range(17, 25) if h in ex59.columns]].sum(axis=1, min_count=1)

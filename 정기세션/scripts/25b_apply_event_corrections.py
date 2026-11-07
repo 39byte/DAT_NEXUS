@@ -14,7 +14,6 @@
 
 실행 (프로젝트 루트):  python 정기세션/scripts/25b_apply_event_corrections.py
 """
-import importlib.util
 import os
 import sys
 import time
@@ -28,12 +27,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from common.baselines import holiday_eves  # noqa: E402
 from common.control import control_series  # noqa: E402
+from common import propagation as cprop  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("s23b", os.path.join(ROOT, "scripts", "23b_midnight_baseline_checks.py"))
-s23b = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(s23b)
-s23, s20 = s23b.s23, s23b.s20
-OUT, PROC = s23.OUT, s23.PROC
+OUT, PROC = cprop.OUT, cprop.PROC
 PSY = ["2023-12-22", "2023-12-23", "2023-12-24"]
 NCT = {"date": "2025-03-21", "action": "add", "event_name": "NCT WISH ASIA TOUR: LOG [서울]", "venue": "SK핸드볼경기장",
        "event_type": "콘서트", "source": "KOPIS PF257170 (25번 표: 티켓링크 라이브 아레나(핸드볼경기장) 20:00, 2025.03.21~23)",
@@ -73,10 +69,10 @@ def build_events_v2():
 def run(event_dates_analysis, excluded, cal, ctrl, panel, names, label):
     """메인 기준선(통일×k) → 퇴장 구간 → 평일·주말 누적 R."""
     base_events = pd.DatetimeIndex(sorted(set(event_dates_analysis) | set(excluded)))
-    ex_u, base_u, method = s23.unified_excess(panel, cal, base_events, ctrl)
-    ex_uk = s23.unified_k_excess(s23.wides_of(panel), base_u, method, cal, base_events, ctrl)
-    s23.win_sum = s23b.win_sum_all
-    ew = s23.exit_windows(ex_uk, method, cal, base_events)
+    ex_u, base_u, method = cprop.unified_excess(panel, cal, base_events, ctrl)
+    ex_uk = cprop.unified_k_excess(cprop.wides_of(panel), base_u, method, cal, base_events, ctrl)
+    cprop.win_sum = cprop.win_sum_all
+    ew = cprop.exit_windows(ex_uk, method, cal, base_events)
     ew["date"] = pd.to_datetime(ew["date"])
     ew = ew[ew["date"].isin(event_dates_analysis)]
     c = cal.set_index("date")
@@ -88,14 +84,14 @@ def run(event_dates_analysis, excluded, cal, ctrl, panel, names, label):
     ev_in = [d for d in event_dates_analysis if d in c.index]
     meth = method.reindex(ev_in)
     wd = [d for d in ev_in if dow_of[d] < 5 and not hol_eve[d]]
-    we = [d for d in ev_in if dow_of[d] >= 5 and meth[d] not in s23b.EXCL_METHODS]
+    we = [d for d in ev_in if dow_of[d] >= 5 and meth[d] not in cprop.EXCL_METHODS]
     skip = set(base_events)
     pool_wd = [d for d in c.index if dow_of[d] < 5 and d not in skip and not hol_eve[d]]
-    pool_we = [d for d in c.index if dow_of[d] >= 5 and d not in skip and method.get(d) not in s23b.EXCL_METHODS]
-    segs = s20.segment_codes(names)
-    prop = pd.concat([s23.propagate(ex_uk, segs, names, wd, windows, "exit", pool_wd, dow_of, f"평일 {label}"),
-                      s23.propagate(ex_uk, segs, names, we, windows, "exit", pool_we, dow_of, f"주말 {label}")])
-    dB = {line: np.nanmedian([s23.win_sum(ex_uk, s23.ORIGIN[line], "승차", list(range(w[0], w[1] + 1)), d)
+    pool_we = [d for d in c.index if dow_of[d] >= 5 and d not in skip and method.get(d) not in cprop.EXCL_METHODS]
+    segs = cprop.segment_codes(names)
+    prop = pd.concat([cprop.propagate(ex_uk, segs, names, wd, windows, "exit", pool_wd, dow_of, f"평일 {label}"),
+                      cprop.propagate(ex_uk, segs, names, we, windows, "exit", pool_we, dow_of, f"주말 {label}")])
+    dB = {line: np.nanmedian([cprop.win_sum(ex_uk, cprop.ORIGIN[line], "승차", list(range(w[0], w[1] + 1)), d)
                               for d, w in windows.items() if d in set(wd)]) for line in ["9호선", "5호선"]}
     return prop, ew, dB, len(wd), len(we)
 
@@ -105,10 +101,10 @@ def main():
     lines = []
     say = lambda s="": (print(s), lines.append(s))
     ev2, exc, log = build_events_v2()
-    _, _, cal, ev1, ev_dates1, _ = s23.load_all()
-    panel, names = s23b.build_panel(True)
-    ctrl, _, _ = control_series(s23.RAW, kind="하차")
-    ctrl = ctrl[[h for h in s23.HOURS if h in ctrl.columns]]
+    _, _, cal, ev1, ev_dates1, _ = cprop.load_all()
+    panel, names = cprop.build_panel(True)
+    ctrl, _, _ = control_series(cprop.RAW, kind="하차")
+    ctrl = ctrl[[h for h in cprop.HOURS if h in ctrl.columns]]
     psy = set(pd.to_datetime(PSY))
     ev_dates2 = pd.DatetimeIndex(sorted(set(ev2["date"])))
     excl = pd.DatetimeIndex(pd.to_datetime(exc["date"])) if len(exc) else pd.DatetimeIndex([])
@@ -138,7 +134,7 @@ def main():
     say("- 판단 필요: 없음 (판단 규칙대로 다음 단계 진행).\n")
     say("| 경로 | 평일 보정 전 | 평일 보정 후 | 주말 보정 전 | 주말 보정 후 |")
     say("|---|---|---|---|---|")
-    for rn in s23.ROUTES:
+    for rn in cprop.ROUTES:
         cell = lambda a: f"{end.loc[(a, rn), '누적R']:.3f} [{end.loc[(a, rn), '누적R_CI95_하']:.3f}, {end.loc[(a, rn), '누적R_CI95_상']:.3f}]"
         say(f"| {rn} | {cell('평일 보정 전')} | {cell('평일 보정 후(싸이 제외)')} | {cell('주말 보정 전')} | {cell('주말 보정 후(싸이 제외)')} |")
     say("\n## 상세")
@@ -150,7 +146,7 @@ def main():
     say("- 싸이(2023-12-22~24)는 행사일로 남기되 기준선 참조에서 빼고 전파 분석 대상에서도 뺐다.")
     say("- 산출물: data/processed/events_all_v2.csv, excluded_dates.csv, outputs/25b_propagation.csv, 25b_exit_windows_v3.csv")
     head = (f"# 25b 보고서 — 행사 DB 보정 반영\n\n- 실행: `python 정기세션/scripts/25b_apply_event_corrections.py` / 걸린 시간 {time.time() - T0:.0f}초\n"
-            f"- {s23b.MAIN_DEF}\n")
+            f"- {cprop.MAIN_DEF}\n")
     with open(os.path.join(OUT, "25b_report.md"), "w", encoding="utf-8") as f:
         f.write(head + "\n" + "\n".join(lines) + "\n")
 

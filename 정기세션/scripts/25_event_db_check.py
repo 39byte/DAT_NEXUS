@@ -11,7 +11,6 @@
 기준선: 메인(통일 × k, 분석용 ±140일), 패널은 9호선 자정 이후를 24시로 고친 원자료 패널(23b).
 실행 (프로젝트 루트, .env 로드 후):  set -a; . ./.env; set +a; python 정기세션/scripts/25_event_db_check.py
 """
-import importlib.util
 import os
 import sys
 import time
@@ -26,12 +25,9 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from common import kopis  # noqa: E402
 from common.baselines import holiday_eves  # noqa: E402
 from common.control import control_series  # noqa: E402
+from common import propagation as cprop  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("s23b", os.path.join(ROOT, "scripts", "23b_midnight_baseline_checks.py"))
-s23b = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(s23b)
-s23 = s23b.s23
-OUT, PROC = s23.OUT, s23.PROC
+OUT, PROC = cprop.OUT, cprop.PROC
 EVENING = [18, 19, 20, 21, 22, 23, 24]
 PCTL = 99
 UNRESOLVED = ["2023-03-31", "2023-05-05", "2023-09-17", "2024-01-08", "2024-04-19", "2024-05-16", "2024-05-25", "2024-05-26",
@@ -61,14 +57,14 @@ CACHE = os.path.join(PROC, "kopis_detail_cache.json")
 
 def main():
     warnings.filterwarnings("ignore")
-    _, _, cal, ev, event_dates, _ = s23.load_all()
-    panel, _ = s23b.build_panel(True)
-    ctrl, _, _ = control_series(s23.RAW, kind="하차")
-    ctrl = ctrl[[h for h in s23.HOURS if h in ctrl.columns]]
+    _, _, cal, ev, event_dates, _ = cprop.load_all()
+    panel, _ = cprop.build_panel(True)
+    ctrl, _, _ = control_series(cprop.RAW, kind="하차")
+    ctrl = ctrl[[h for h in cprop.HOURS if h in ctrl.columns]]
     sub = panel[(panel["역번호"] == "5+9") & (panel["kind"] == "승차")]
     print("[기준선] 5+9 메인 기준선...")
-    ex_u, base_u, method = s23.unified_excess(sub, cal, event_dates, ctrl)
-    ex = s23.unified_k_excess(s23.wides_of(sub), base_u, method, cal, event_dates, ctrl)[("5+9", "승차")]
+    ex_u, base_u, method = cprop.unified_excess(sub, cal, event_dates, ctrl)
+    ex = cprop.unified_k_excess(cprop.wides_of(sub), base_u, method, cal, event_dates, ctrl)[("5+9", "승차")]
     eve = ex[EVENING].sum(axis=1, min_count=len(EVENING))
     c = cal.set_index("date")
     key = c["dow"].astype(int).copy()
