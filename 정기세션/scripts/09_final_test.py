@@ -68,9 +68,9 @@ def perm_p(x, y, n=5000):
 
 
 def main():
-    panel = pd.read_parquet(os.path.join(PROC, "panel_all_v2.parquet"))
+    panel = pd.read_parquet(os.path.join(PROC, "panel_all.parquet"))
     cal = pd.read_csv(os.path.join(PROC, "calendar.csv"), parse_dates=["date"])
-    ev = pd.read_csv(os.path.join(PROC, "events_all_v2.csv"), parse_dates=["date"])
+    ev = pd.read_csv(os.path.join(PROC, "events_all.csv"), parse_dates=["date"])
     ed = pd.DatetimeIndex(ev["date"].unique())
 
     d = evening(baseline(panel, cal, ed, MAIN, "승차"), cal, ed)
