@@ -21,7 +21,7 @@ LINE9_ALL = ["개화", "김포공항", "공항시장", "신방화", "마곡나�
 
 def _read(raw_dir):
     for p in sorted(glob.glob(os.path.join(raw_dir, "sub_*.csv"))):
-        df = pd.read_csv(p, encoding="cp949")
+        df = pd.read_csv(p, encoding="cp949", thousands=",")
         df = df.rename(columns={"수송일자": "date", "날짜": "date", "승하차구분": "kind", "구분": "kind", "역명": "station_raw"})
         df = df[df["date"].astype(str).str.match(r"^\d{4}-\d{2}-\d{2}$")]
         df["base"] = df["station_raw"].astype(str).str.split("(").str[0]
