@@ -19,13 +19,15 @@ from common.baselines import METHOD_CONTROL, METHOD_DOW, METHOD_WIDE, holiday_ev
 from common.raw_panel import fix_sub9_dates, slot_hour
 from common.routes import ORIGIN, ROUTES, SEGMENTS, seg_label, segment_codes  # noqa: F401
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RAW = os.path.join(ROOT, "data")
+from common import paths
+
+ROOT = paths.ROOT
+RAW = paths.DATA
 RAW_DIR = RAW
-PROC = os.path.join(RAW, "processed")
+PROC = paths.PROC
 EXT = os.path.join(RAW, "external")
-OUT = os.path.join(ROOT, "outputs")
-FIG = os.path.join(OUT, "figures")
+OUT = paths.OUT
+FIG = paths.FIG
 
 os.makedirs(FIG, exist_ok=True)
 

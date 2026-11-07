@@ -52,6 +52,8 @@ nexus_ob/
 
 # 정기세션 내 분석 산출물, 리포트 HTML 및 분석 정리 마크다운 문서
 정기세션/outputs/
+정기세션/outputs_legacy/
+정기세션/outputs_pipeline/
 정기세션/*.html
 정기세션/*.md
 

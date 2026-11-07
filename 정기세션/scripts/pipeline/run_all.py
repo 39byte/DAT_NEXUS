@@ -1,0 +1,39 @@
+# -*- coding: utf-8 -*-
+"""
+재검증 파이프라인 전체 실행 (파일 번호 순서 = 실행 순서, 한 파일 = 한 실행 단계, 파일마다 따로 프로세스).
+
+입력(읽기만): 원자료 data/sub_*.csv·sub9_*.csv, data/external/(시각표·혼잡도·OD·기상), 팀장 코드(01~15)가 만든
+            data/processed/calendar.csv·events_all.csv·panel_all.parquet(1단계 비교용), 사람이 확인한 events_corrections.csv,
+            빈 운행 횟수 서식 data/processed/headways_template_blank.csv. 이전 산출 폴더(outputs/)는 읽지 않는다.
+산출: 환경변수 NEXUS_OUT(없으면 정기세션/outputs/). data/processed의 panel_all_v2·events_all_v2·excluded_dates·od/·
+      headways_template도 다시 쓴다.
+실행 (프로젝트 루트):  python 정기세션/scripts/pipeline/run_all.py
+검증용:              NEXUS_OUT=정기세션/outputs_pipeline python 정기세션/scripts/pipeline/run_all.py
+"""
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from common import paths  # noqa: E402
+
+ORDER = ["01_data_fix.py", "02_od_preprocess.py", "03_exit_window.py", "04_headways.py", "05_od_flows.py",
+         "06_transfer.py", "07_normal_load.py", "08_corridor.py", "09_express_local.py", "stage1_recheck.py"]
+
+
+def main():
+    os.makedirs(paths.FIG, exist_ok=True)
+    t0 = time.time()
+    for fname in ORDER:
+        if fname == "04_headways.py":   # 24번은 빈 서식에서 운행 횟수를 채운다
+            shutil.copy2(os.path.join(paths.PROC, "headways_template_blank.csv"), os.path.join(paths.PROC, "headways_template.csv"))
+        print(f"\n===== {fname} ({time.time() - t0:.0f}초) =====", flush=True)
+        subprocess.run([sys.executable, os.path.join(HERE, fname)], check=True, cwd=os.path.dirname(paths.ROOT))
+    print(f"\n완료: {paths.OUT} ({time.time() - t0:.0f}초)")
+
+
+if __name__ == "__main__":
+    main()
