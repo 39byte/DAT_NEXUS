@@ -1,18 +1,20 @@
 # HANDOFF — NEXUS DETOUR (2026-11-07 기준)
 
-새 세션은 이 파일, `docs/DECISIONS.md`, `정기세션/prompts/next_phase_prompt_v4.md`·`v5.md`(로컬 전용, git 제외)를 읽고 이어간다.
+새 세션은 이 파일, `docs/DECISIONS.md`, `정기세션/prompts/next_phase_prompt_v4.md`·`v5.md`·`v6.md`(로컬 전용, git 제외)를 읽고 이어간다.
 
 ## 다음 작업
-**2단계 예측 모델(`정기세션/scripts/pipeline/10_stage2_prediction.py`).** 결과가 나오면 이번 파이프라인 정리와 함께 main으로 PR을 올린다.
-- 이번 정리(`50e0e61` 이후 로컬 커밋)는 push하지 않았다. PR #1은 이미 main에 병합되었으므로 새 PR이 필요하다.
-- v4 26번 기준:
-  - 목표값: 올림픽공원(5+9) 퇴장 구간 총 초과 승차
-  - 피처: 처음 오는 아티스트에도 쓸 수 있는 것만 쓴다. actor_freq는 쓰지 않는다.
-  - 모델 후보: (a) 공연장 × 유형 평균, (b) 포아송/감마 회귀, (c) LightGBM 분위수 0.5/0.8/0.9
-  - 채택 규칙: (c)가 (a)보다 0.8 분위수 손실을 5% 이상 줄이지 못하면 (b)를 메인으로 한다. 0.8 분위수 피복률이 70~90% 밖이면 재보정한다.
-  - 검증: 행사(event_id) 그룹 분할. 2025년은 채택 모델 하나만 한 번 적용한다.
-  - 입력은 새 패널(panel_all_v2)과 events_all_v2를 쓴다. 금요일 기준선 창 확대 여부도 여기서 정한다.
-- 그 뒤 순서: 34(2026 행사 목록) → 27(관심 구간 링크로 한정한 끝단 파이프라인) → 28(대체 승차역·승차 가능성) → 35(쾌적 경로 추천) → 36(2026 최종 확인, 한 번만).
+**2단계(10번)는 끝났다. 다음 단계는 사람이 정한다.** 후보 순서: 34(2026 행사 목록) → 27(관심 구간 링크로 한정한 끝단 파이프라인) → 28(대체 승차역·승차 가능성) → 35(쾌적 경로 추천) → 36(2026 최종 확인, 한 번만).
+- push·PR은 하지 않았다(`50e0e61` 이후 로컬 커밋). PR #1은 이미 main에 병합되었으므로 새 PR이 필요하다. 올릴지는 사람이 정한다.
+- 2단계 결과(`outputs/stage2_report.md`):
+  - 채택: (c) LightGBM 분위수(행사 그룹 CV에서 (a) 대비 0.8 분위수 손실 +11.7%, 규칙 5% 통과). 단 **2025년 잠긴 테스트에서는 (a) 대비 +0.5%뿐**이다(손실 769 대 773명). 시간순·아티스트 분할에서도 +3.6%·+3.0%라 우위는 조건부다.
+  - 재보정: CV 피복률 69.96% → CQR 이동(0.8 분위수 +555명). 2025년 피복률 70.8%(주말 67.3%).
+  - 한계: 결정계수 0.16. 학습 표본 223일 중 KSPO DOME 외 공연장은 18일이라 그 공연장들은 확정 불가.
+  - 2025년 테스트는 이미 한 번 썼다. **10번의 모델·피처·재보정을 바꾸면 2025년으로 다시 평가하지 않는다.**
+
+## 실행 환경 (중요)
+- 파이프라인은 `requirements-pipeline.txt`(pandas 3.1, pyarrow 26, numpy 2.5, scikit-learn 1.9, lightgbm 4.7, shap 0.54) 환경에서만 산출이 숫자까지 재현된다.
+  - anaconda 기본 python(pandas 2.3, pyarrow 19)은 `panel_all.parquet`(arrow 23)을 못 읽어 stage1에서 멈추고, 산출 CSV 16개가 달라진다.
+- 지금까지 쓴 가상환경은 세션 임시 폴더(`/private/tmp/claude-501/…/f7b23392-…/scratchpad/venv`)에 있어 재부팅하면 사라질 수 있다. 없으면 `uv venv --python 3.12 .venv && uv pip install --python .venv -r requirements-pipeline.txt`로 새로 만든다.
 
 ## 팀장 원본과 재검증 파이프라인의 관계
 - **팀장 코드:** `정기세션/scripts/01~15_*.py`와 보조 스크립트(extract_paper_figures, generate_*). **이동·수정·삭제하지 않는다.**
@@ -28,7 +30,7 @@
 
 ## 실행 순서 (프로젝트 루트에서)
 ```
-python 정기세션/scripts/pipeline/run_all.py          # 01 → 09 → stage1_recheck, 약 11분
+python 정기세션/scripts/pipeline/run_all.py          # 01 → 09 → stage1_recheck → 10, 약 11분
 NEXUS_OUT=정기세션/outputs_pipeline python 정기세션/scripts/pipeline/run_all.py   # 검증용: 빈 폴더로 전부 재현
 ```
 | 파일 | 원본 | 내용 | 주요 입력 |
@@ -43,7 +45,8 @@ NEXUS_OUT=정기세션/outputs_pipeline python 정기세션/scripts/pipeline/run
 | 08_corridor | 38·39 | 관심 구간, 이탈 비율 안정화 | 04, 06, 07 |
 | 09_express_local | 40 | 급행/완행 분리 | 04, 06, 08 |
 | stage1_recheck | 09(읽기 전용) | 1단계 대표 수치 | panel_all(·v2), events_all(·v2) |
-| tools/ | 21·25 | KOPIS 재검색, 행사 DB 점검 (API 호출, run_all에 없음) | `.env` 키 |
+| 10_stage2_prediction | 26(v6) | 2단계 행사 전 총량 분위수 예측 × 시간 분포, 2025 잠긴 테스트 | panel_all_v2, events_all_v2, 01·03 산출, KOPIS 캐시, ASOS |
+| tools/ | 21·25 | KOPIS 재검색, 행사 DB 점검, 가격 캐시 채우기(kopis_price_fetch) (API 호출, run_all에 없음) | `.env` 키 |
 
 - 파일 하나를 실행 단계 하나로 보고, 파일마다 따로 프로세스를 띄운다. 23b·25b가 `common.propagation.win_sum`을 바꾸기 때문이다.
 - 04는 `data/processed/headways_template_blank.csv`(빈 서식)를 복사한 뒤 채운다. 이 파일은 data/ 안에 있어 git에는 없다. 새 환경에서는 data 묶음과 함께 받는다.
@@ -75,4 +78,4 @@ NEXUS_OUT=정기세션/outputs_pipeline python 정기세션/scripts/pipeline/run
   - 5호선 방화 방면: +17~28%p
 - 9호선 평일 22시 총 혼잡도: 평상시 20~31% → 행사일 41~57%
 - 1단계(v2): 평일 초과 +6,142명, AUC 0.958, 위약 +22명, 22시 승차 +3,010명/h, 감쇠 한성백제 0.008·둔촌오륜 0.005
-- 2단계: 이전 결과는 누수로 폐기. 누수를 막으면 MAE 280.6명, 단순 기준은 278.4명
+- 2단계(v6, 일 총량): 목표값 중앙값 6,312명. CV 0.8 분위수 손실 (a) 859, (b) 771, (c) 759명, 22번 시간대별 회귀 2,144명(MAE 2,845명). 2025 테스트 (c) 769 대 (a) 773명, 피복률 70.8%. 이전 결과(README 270.34명)는 누수로 폐기

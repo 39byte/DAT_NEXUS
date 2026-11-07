@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 재검증 파이프라인 전체 실행 (파일 번호 순서 = 실행 순서, 한 파일 = 한 실행 단계, 파일마다 따로 프로세스).
+stage1_recheck는 1단계 비교라 09 뒤, 2단계 예측(10)은 맨 끝에 둔다(10은 03·01 산출을 읽는다).
 
 입력(읽기만): 원자료 data/sub_*.csv·sub9_*.csv, data/external/(시각표·혼잡도·OD·기상), 팀장 코드(01~15)가 만든
             data/processed/calendar.csv·events_all.csv·panel_all.parquet(1단계 비교용), 사람이 확인한 events_corrections.csv,
@@ -21,7 +22,8 @@ sys.path.insert(0, os.path.dirname(HERE))
 from common import paths  # noqa: E402
 
 ORDER = ["01_data_fix.py", "02_od_preprocess.py", "03_exit_window.py", "04_headways.py", "05_od_flows.py",
-         "06_transfer.py", "07_normal_load.py", "08_corridor.py", "09_express_local.py", "stage1_recheck.py"]
+         "06_transfer.py", "07_normal_load.py", "08_corridor.py", "09_express_local.py", "stage1_recheck.py",
+         "10_stage2_prediction.py"]
 
 
 def main():
