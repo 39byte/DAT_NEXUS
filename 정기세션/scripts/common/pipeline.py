@@ -3,12 +3,13 @@
 27번 끝단 간 예측 파이프라인: 행사 정보 → 관심 구간 링크별·시간대별 혼잡도 증가분 분포와 위험 등급.
 
 흐름 (predict_event):
-  1. 총량 분위수: 교체 가능한 총량 모델(TotalModel). 메인 = 10번 채택 (c) LightGBM 분위수(재보정 포함), 대안 = (a) 공연장 × 유형.
+  1. 총량 분위수: 교체 가능한 총량 모델(TotalModel). 메인 = 10번 채택 모델(v7 S1 선택 원칙, 요일유형별 재보정 포함), 대안 = (a) 공연장 × 유형.
      분위수 0.5·0.8·0.9를 잇는 분위수 함수에서 몬테카를로로 뽑는다(아래 sample_totals).
   2. 시간 분포: 23b 지연 모델(10번 재적합)의 피크 시간 확률에서 피크 시간을 뽑고, 학습 기간 피크 기준 상대 위치 비율로 시간대에 나눈다.
   3. 노선 배분: 5+9 총량 × OD 기반 기점 노선 비율(31번 행사일 OD 초과 E_9 : E_5, 개찰구 호선 기준).
   4. 링크 부하: 노선 초과 × 링크 남은 비율 f(31번 역별 OD 배정, 기점 노선 초과 E 대비). 3·4는 같은 행사일 재추출로 함께 뽑는다.
   5. 9호선 급행/완행: 40번 방식(급행 정차역 하차 인원의 급행 선택 p = 0.85 메인)의 링크별 급행 몫.
+  5b. 시간대 분배 보정(11번 S3): 피복률 점검 규칙에 걸리면 시간대별 배수 c_h(교차 적합)를 시간 분포에 곱한다(27_hour_calibration.csv).
   6. 링크 용량: 링크별·시간대별 실제 통과 열차 수(2023-01-19판 시각표, 32번 train_counts와 같은 셈) × 1편성 정원(9호선 960, 5호선 1,280).
      24시에 그 링크를 지나는 열차가 없으면(기점 막차 23:50·23:57) 24시 몫을 23시 열차에 합친다(막차로 몰린다고 보는 보수적 처리).
   출력: 관심 구간 링크 × 시간(18~24시) × 열차 종류의 증가분(%p) 0.5·0.8·0.9 분위수, 위험 등급(0.8 분위수 기준).
@@ -47,7 +48,7 @@ def risk(v):
 # 총량 모델 (교체 가능)
 # =============================================================
 class TotalModel:
-    """10번이 저장한 총량 모델. which = '메인'((c) LightGBM 분위수, 재보정 이동 포함) 또는 '대안'((a) 공연장 × 유형).
+    """10번이 저장한 총량 모델. which = '메인'(10번 채택 모델, 요일유형별 재보정 이동 포함) 또는 '대안'((a) 공연장 × 유형).
     다른 모델을 쓰려면 quantiles(X) → {0.5, 0.8, 0.9: 배열}과 name, time을 가진 객체를 넘기면 된다."""
 
     def __init__(self, which="메인", path=None):
@@ -57,8 +58,14 @@ class TotalModel:
         self.time = d["시간분포"]
 
     def quantiles(self, X):
+        """분위수 + 재보정 이동. 이동이 요일유형별 dict({'평일': {τ: 값}, '주말': ...})이면 행마다 그 요일유형 값을 쓴다."""
         Q = self.m.predict(X)
-        return monotone({q: np.asarray(Q[q], float) + self.shift[q] for q in QS})
+        if set(self.shift) <= {"평일", "주말"}:
+            g = np.where(X["daytype"].to_numpy() == "평일", "평일", "주말")
+            sh = {q: np.array([self.shift[k][q] for k in g]) for q in QS}
+        else:
+            sh = self.shift
+        return monotone({q: np.asarray(Q[q], float) + sh[q] for q in QS})
 
 
 def feature_row(info):
@@ -175,6 +182,12 @@ class Params:
         nl = pd.read_csv(os.path.join(OUT, "32_normal_link_load.csv"))
         self.normal = {(r["요일유형"], str(r["호선"]), r["출발역"], r["도착역"], int(r["시간"])): r["평상시_혼잡도(%)"] for _, r in nl.iterrows()}
         self.nl = nl
+        # 시간대 분배 보정 배수(11번 S3, 피복률 점검 규칙에 걸릴 때만). 총량 모델 이름별, 없으면 보정 없음.
+        self.hour_cal = {}
+        hc = os.path.join(OUT, "27_hour_calibration.csv")
+        if os.path.exists(hc):
+            h_ = pd.read_csv(hc)
+            self.hour_cal = {m: g.set_index("시간")["배수"].reindex(EVENING).fillna(1.0).to_numpy() for m, g in h_.groupby("총량모델이름")}
 
     def n_trains(self, g, line, a, b, h, kind="전체"):
         return self.trains.get((g, line, a, b, h, kind), 0)
@@ -183,8 +196,9 @@ class Params:
 # =============================================================
 # 시뮬레이션
 # =============================================================
-def simulate(Q, peaks, groups, prof, params, n_draws=N_BOOT, seed=SEED):
+def simulate(Q, peaks, groups, prof, params, n_draws=N_BOOT, seed=SEED, hour_cal=None):
     """행사 n건을 한꺼번에 뽑는다. Q: {τ: (n,)}, peaks: [{시간: p}] (n), groups: ['평일'|'주말'] (n).
+    hour_cal: 시간대별 배수(EVENING 순서, 11번 S3 보정). None이면 보정 없음.
     반환: tot (n, D), hour_share (n, D, 7), b (n, D) 재추출 번호."""
     rng = np.random.default_rng(seed)
     n = len(groups)
@@ -196,6 +210,8 @@ def simulate(Q, peaks, groups, prof, params, n_draws=N_BOOT, seed=SEED):
         p = np.array([pk[h] for h in hrs], float)
         pick = rng.choice([EVENING.index(h) for h in hrs], size=n_draws, p=p / p.sum())
         hs[i] = S[pick]
+    if hour_cal is not None:
+        hs = hs * np.asarray(hour_cal, float)[None, None, :]   # 시간대 분배 보정(총량 보존 안 함)
     b = rng.integers(0, N_BOOT, (n, n_draws))
     return tot, hs, b
 
@@ -207,16 +223,17 @@ def line_hour_excess(tot, hs, b, groups, params, line):
     return tot[:, :, None] * hs * sh[:, :, None]
 
 
-def predict_event(info, n_draws=N_BOOT, model=None, params=None, seed=SEED):
+def predict_event(info, n_draws=N_BOOT, model=None, params=None, seed=SEED, draws=False):
     """행사 정보 dict(venue, event_type, daytype, month, n_days, day_index, scheduled_end, price_max, price_min,
-    concurrent_count, holiday_eve, rain_evening, temp_evening, scale_day 선택) → 링크 × 시간 × 열차 종류 표."""
+    concurrent_count, holiday_eve, rain_evening, temp_evening, scale_day 선택) → 링크 × 시간 × 열차 종류 표.
+    draws=True면 out.attrs['draws'][(링크, 시간, 열차종류)] = {'증가': 증가분(%p) 추출값, '부하': 부하 증가(명/시) 추출값}(S5 견고성 평가용)."""
     model = model or TotalModel("메인")
     params = params or Params()
     g = wk(info["daytype"])
     Q = model.quantiles(feature_row(info))
     peak, src = peak_probs(info, model.time)
-    tot, hs, b = simulate(Q, [peak], [g], model.time["상대위치비율"], params, n_draws, seed)
-    rows = []
+    tot, hs, b = simulate(Q, [peak], [g], model.time["상대위치비율"], params, n_draws, seed, params.hour_cal.get(model.name))
+    rows, dd = [], {}
     for line in ["9", "5"]:
         lh = line_hour_excess(tot, hs, b, [g], params, line)[0]          # (D, 7)
         for _, lk in params.links[params.links["호선"] == line].iterrows():
@@ -236,6 +253,8 @@ def predict_event(info, n_draws=N_BOOT, model=None, params=None, seed=SEED):
                         continue
                     dl = ld[h]
                     dc = dl / (n_tr * CAP[line]) * 100
+                    if draws:
+                        dd[(lk["링크"], h, kind)] = {"증가": dc, "부하": dl}
                     q = np.quantile(dc, QS)
                     c0 = params.normal.get((g, line, lk["출발역"], lk["도착역"], h), np.nan)
                     rows.append({"경로": lk["경로"], "순서": lk["순서"], "링크": lk["링크"], "시간": h, "열차종류": kind, "열차수": n_tr,
@@ -245,4 +264,6 @@ def predict_event(info, n_draws=N_BOOT, model=None, params=None, seed=SEED):
                                  "24시몫_23시합산": bool(merged and h == 23)})
     out = pd.DataFrame(rows)
     out.attrs.update(총량=Q, 시간분포_출처=src, 모델=model.name, 요일유형=g)
+    if draws:
+        out.attrs["draws"] = dd
     return out
