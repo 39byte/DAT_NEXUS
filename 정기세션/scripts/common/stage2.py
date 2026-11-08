@@ -146,6 +146,9 @@ def day_features(ev, timing, cal, kcache):
         kid = p["kopis_id"] if pd.notna(p["kopis_id"]) else next((x for x in g["kopis_id"] if pd.notna(x)), np.nan)
         pmax, pmin = parse_price(kcache.get(kid, {}).get("pcseguidance")) if pd.notna(kid) else (np.nan, np.nan)
         sc = g["scale"].sum(min_count=1)
+        # v8 A: 공원 시설 행(PAR)의 scale은 전 회차 합계가 날짜마다 들어 있어 회차 수로 나눈다(A0는 현행 그대로 scale_day 사용)
+        per_day = np.where(g["event_id"].astype(str).str.startswith("PAR") & g["n_days"].notna(), g["scale"] / g["n_days"], g["scale"])
+        known = ~np.isnan(per_day)
         rows.append({
             "date": d, "event_id": p["event_id"], "event_name": p["event_name"], "venue": p["venue"],
             "event_type_raw": p["event_type"], "event_type": TYPE_MAP.get(p["event_type"], "기타"),
@@ -156,6 +159,7 @@ def day_features(ev, timing, cal, kcache):
             "is_weekend": int(c.loc[d, "daytype"] != "평일"), "holiday_eve": int(bool(heve.get(d, False))), "month": d.month,
             "price_max": pmax, "price_min": pmin, "price_missing": int(np.isnan(pmax)), "kopis_id": kid,
             "scale_day": sc, "scale_missing": int(pd.isna(sc)), "capacity_sum": g["capacity"].sum(min_count=1),
+            "scale_known": float(np.nansum(per_day)), "cap_unknown": float(g["capacity"].to_numpy()[~known].sum()),
             "is_concert_like": int(any(x in CONCERT_TYPES for x in g["event_type"].dropna())),
             "has_outdoor_event": int(any(v in OUTDOOR_VENUES for v in g["venue"].fillna(""))),
             "actor": parse_actor(p["event_name"])})
@@ -294,6 +298,251 @@ class LGBModel:
     def predict(self, te):
         X = self.X(te)
         return monotone({q: self.m[q].predict(X) for q in QS})
+
+
+Y_FLOOR = 50.0                 # 로그·감마 모형의 목표값 하한(명). 2023~2024 목표값 최솟값(84명)보다 작다(음수·0 방지용)
+
+
+class GammaModel:
+    """(b) 감마 GLM(로그 링크). 분위수는 감마 분포 가정: 형상 = 1/φ, 척도 = μφ, φ = 학습 표본 피어슨 분산계수."""
+    name = "(b) 감마 GLM"
+
+    def __init__(self, alpha=GLM_ALPHA, num_cols=None):
+        self.alpha, self.num_cols = alpha, num_cols or NUM
+
+    def fit(self, tr):
+        from sklearn.linear_model import GammaRegressor
+        cats = {c: sorted(tr[c].unique()) for c in CAT}
+        X, self.stats = design(tr, cats, self.num_cols)
+        self.cols = X.columns
+        y = tr["y"].clip(lower=Y_FLOOR).to_numpy()
+        self.m = GammaRegressor(alpha=self.alpha, max_iter=3000).fit(X, y)
+        mu = self.m.predict(X)
+        self.phi = float(np.sum(((y - mu) / mu) ** 2) / max(len(y) - X.shape[1] - 1, 1))
+        return self
+
+    def predict(self, te):
+        from scipy.stats import gamma
+        X, _ = design(te, self.stats["cats"], self.num_cols, self.stats)
+        mu = self.m.predict(X[self.cols])
+        a = 1.0 / self.phi
+        return monotone({q: gamma.ppf(q, a, scale=mu / a) for q in QS})
+
+    def effects(self):
+        return pd.DataFrame({"피처": self.cols, "값": self.m.coef_, "배수": np.exp(self.m.coef_),
+                             "설명": "표준화 계수(로그 링크). 배수 = 1 표준편차(범주는 기준 수준 대비) 증가 시 평균 배수"})
+
+
+class QuantLinModel:
+    """(d) 선형 분위수 회귀(분위수마다 따로, L1 벌점 alpha). 설계 행렬은 (b)와 같다."""
+    name = "(d) 선형 분위수 회귀"
+
+    def __init__(self, alpha=1e-3, num_cols=None):
+        self.alpha, self.num_cols = alpha, num_cols or NUM
+
+    def fit(self, tr):
+        from sklearn.linear_model import QuantileRegressor
+        cats = {c: sorted(tr[c].unique()) for c in CAT}
+        X, self.stats = design(tr, cats, self.num_cols)
+        self.cols = X.columns
+        self.m = {q: QuantileRegressor(quantile=q, alpha=self.alpha, solver="highs").fit(X, tr["y"]) for q in QS}
+        return self
+
+    def predict(self, te):
+        X, _ = design(te, self.stats["cats"], self.num_cols, self.stats)
+        return monotone({q: self.m[q].predict(X[self.cols]) for q in QS})
+
+    def effects(self):
+        return pd.DataFrame({"피처": self.cols, "값": self.m[0.8].coef_, "배수": np.nan,
+                             "설명": "0.8 분위수 계수(명, 1 표준편차 또는 기준 수준 대비)"})
+
+
+class HierModel:
+    """(e) 공연장 부분 공유 모형: log(y) = Xβ + b_공연장 + ε, b ~ N(0, τ²) (경험적 베이즈 랜덤 절편).
+    β는 능형 회귀(alpha), b는 공연장별 잔차 평균을 n/(n + σ²/τ²)로 줄인 값, τ²는 적률법. 둘을 번갈아 20회 맞춘다.
+    분위수 = exp(Xβ + b + 학습 잔차의 경험 분위수). 학습에 없던 공연장은 b = 0(전체 평균)."""
+    name = "(e) 공연장 부분 공유(계층)"
+
+    def __init__(self, alpha=1.0, num_cols=None, iters=20):
+        self.alpha, self.num_cols, self.iters = alpha, num_cols or NUM, iters
+        self.cat_fixed = [c for c in CAT if c != "venue"]
+
+    def fit(self, tr):
+        from sklearn.linear_model import Ridge
+        cats = {c: sorted(tr[c].unique()) for c in self.cat_fixed}
+        X, self.stats = design(tr, cats, self.num_cols)
+        self.cols = X.columns
+        ly = np.log(tr["y"].clip(lower=Y_FLOOR).to_numpy())
+        v = tr["venue"].to_numpy()
+        b = pd.Series(0.0, index=sorted(set(v)))
+        for _ in range(self.iters):
+            self.m = Ridge(alpha=self.alpha).fit(X, ly - b.reindex(v).to_numpy())
+            r = ly - self.m.predict(X)
+            g = pd.DataFrame({"v": v, "r": r}).groupby("v")["r"]
+            n, mean = g.size(), g.mean()
+            s2 = float(np.var(r - mean.reindex(v).to_numpy(), ddof=1))
+            tau2 = max(float(np.var(mean, ddof=1)) - float(np.mean(s2 / n)), 1e-4) if len(n) > 1 else 1e-4
+            self.shrink = n / (n + s2 / tau2)
+            b = (mean * self.shrink).reindex(b.index).fillna(0.0)
+        self.b, self.n_v, self.tau2, self.s2 = b, n, tau2, s2
+        res = ly - self.m.predict(X) - b.reindex(v).to_numpy()
+        self.rq = {q: np.quantile(res, q) for q in QS}
+        return self
+
+    def predict(self, te):
+        X, _ = design(te, self.stats["cats"], self.num_cols, self.stats)
+        eta = self.m.predict(X[self.cols]) + self.b.reindex(te["venue"].to_numpy()).fillna(0.0).to_numpy()
+        return monotone({q: np.exp(eta + self.rq[q]) for q in QS})
+
+    def effects(self):
+        fx = pd.DataFrame({"피처": self.cols, "값": self.m.coef_, "배수": np.exp(self.m.coef_),
+                           "설명": "고정효과 표준화 계수(로그). 배수 = 1 표준편차(범주는 기준 수준 대비) 증가 시 배수"})
+        vv = pd.DataFrame({"피처": [f"공연장={k}" for k in self.b.index], "값": self.b.to_numpy(), "배수": np.exp(self.b.to_numpy()),
+                           "설명": [f"공연장 효과(로그, 축소 후). 학습 {int(self.n_v[k])}일, 축소 계수 {self.shrink[k]:.2f}" for k in self.b.index]})
+        return pd.concat([fx, vv], ignore_index=True)
+
+
+CAT_BASE = dict(iterations=500, depth=4, learning_rate=0.05, random_seed=SEED, verbose=0, thread_count=1, allow_writing_files=False)   # 사전에 정한 값
+
+
+class CatModel:
+    """(f) CatBoost 분위수 회귀 0.5·0.8·0.9 (범주형은 CatBoost 기본 인코딩, 결측 수치는 기본 처리)."""
+    name = "(f) CatBoost 분위수"
+
+    def __init__(self, params=None, num_cols=None):
+        self.params, self.num_cols = {**CAT_BASE, **(params or {})}, num_cols or NUM
+
+    def X(self, df):
+        X = df[self.num_cols].astype(float).copy()
+        for c in CAT:
+            X[c] = df[c].astype(str).to_numpy()
+        return X
+
+    def fit(self, tr):
+        from catboost import CatBoostRegressor
+        X = self.X(tr)
+        self.m = {q: CatBoostRegressor(loss_function=f"Quantile:alpha={q}", cat_features=CAT, **self.params).fit(X, tr["y"]) for q in QS}
+        return self
+
+    def predict(self, te):
+        X = self.X(te)
+        return monotone({q: self.m[q].predict(X) for q in QS})
+
+    def effects(self):
+        imp = self.m[0.8].get_feature_importance()
+        return pd.DataFrame({"피처": self.X(pd.DataFrame(columns=self.num_cols + CAT)).columns, "값": imp, "배수": np.nan,
+                             "설명": "0.8 분위수 모형 피처 중요도(CatBoost PredictionValuesChange, 합 100)"})
+
+
+class EnsembleModel:
+    """앙상블: 구성 모델의 분위수를 단순 평균(보정 전). 요일유형별 재보정은 바깥(cross_calibrate·group_shift)에서 한다."""
+    members = ()
+    name = "앙상블"
+
+    def __init__(self, params=None, num_cols=None):
+        self.num_cols = num_cols
+
+    def fit(self, tr):
+        self.fitted = [M(num_cols=self.num_cols).fit(tr) for M in self.members]
+        return self
+
+    def predict(self, te):
+        ps = [m.predict(te) for m in self.fitted]
+        return monotone({q: np.mean([p[q] for p in ps], axis=0) for q in QS})
+
+
+class EnsGL(EnsembleModel):
+    members, name = (GammaModel, LGBModel), "(g) 앙상블 GLM+LightGBM"
+
+
+class EnsGC(EnsembleModel):
+    members, name = (GammaModel, CatModel), "(h) 앙상블 GLM+CatBoost"
+
+
+class EnsGLC(EnsembleModel):
+    members, name = (GammaModel, LGBModel, CatModel), "(i) 앙상블 GLM+LightGBM+CatBoost"
+
+
+class ExpAtt:
+    """v8 A1: expected_attendance. 알려진 관객 수는 그대로, 모르는 몫은 수용 인원 × (공연장·유형별 관측 판매율 중앙값).
+    판매율은 fit에 들어온 학습 행사일(관객 수를 모두 아는 날)에서만 계산: 공연장×유형 3일 이상 → 공연장 3일 이상 → 전체.
+    바꾼 값을 scale_day(= expected_attendance), scale_missing(= attendance_imputed)에 넣어 기존 모델을 그대로 쓴다."""
+
+    def __init__(self, base):
+        self.base = base
+        self.name = getattr(base, "name", "모델") + " — A1"
+
+    def fit(self, tr):
+        k = tr[(tr["cap_unknown"] == 0) & (tr["scale_known"] > 0) & (tr["capacity_sum"] > 0)]
+        occ = k.assign(r=k["scale_known"] / k["capacity_sum"])
+        self.overall = float(occ["r"].median())
+        t1, t2 = occ.groupby(["venue", "event_type"])["r"], occ.groupby("venue")["r"]
+        self.r_vt = t1.median()[t1.size() >= 3].to_dict()
+        self.r_v = t2.median()[t2.size() >= 3].to_dict()
+        ev = pd.read_csv(os.path.join(PROC, "events_all_v2.csv"))
+        self.cap = ev.groupby("venue")["capacity"].median().to_dict()
+        self.m = self.base().fit(self.tf(tr))
+        return self
+
+    def rate(self, v, t):
+        return self.r_vt.get((v, t), self.r_v.get(v, self.overall))
+
+    def tf(self, df):
+        df = df.copy()
+        if "scale_known" in df:
+            known, unk = df["scale_known"].fillna(0).to_numpy(float), df["cap_unknown"].fillna(0).to_numpy(float)
+        else:   # 서비스·예시 입력: scale_day가 티켓 수(없으면 NaN)
+            known = df["scale_day"].fillna(0).to_numpy(float)
+            unk = np.where(df["scale_day"].isna(), df["venue"].map(self.cap).fillna(np.nanmedian(list(self.cap.values()))), 0.0)
+        r = np.array([self.rate(v, t) for v, t in zip(df["venue"], df["event_type"])])
+        df["scale_day"] = known + unk * r
+        df["scale_missing"] = (unk > 0).astype(int)
+        return df
+
+    def predict(self, te):
+        return self.m.predict(self.tf(te))
+
+    @property
+    def fitted(self):
+        return getattr(self.m, "fitted", [self.m])
+
+
+def cell_effects(m):
+    rows = [{"피처": f"{k[0]}×{k[1]}", "값": g.quantile(0.8), "배수": np.nan, "설명": f"학습 {len(g)}일의 0.8 분위수(명)"}
+            for k, g in m.tabs[0][1] if len(g) >= 5]
+    return pd.DataFrame(rows)
+
+
+def lgb_effects(m, df):
+    import shap
+    sv = shap.TreeExplainer(m.m[0.8]).shap_values(m.X(df))
+    return pd.DataFrame({"피처": m.X(df).columns, "값": np.abs(sv).mean(axis=0), "배수": np.nan, "설명": "0.8 분위수 mean |SHAP| (명)"})
+
+
+def cross_calibrate(y, P, folds, groups):
+    """요일유형별 교차 보정(CQR 방식): 접기 k의 이동량은 다른 접기의 접기 밖 잔차 y − q의 τ 분위수(같은 요일유형). 0.8·0.9만 이동."""
+    y = np.asarray(y, float)
+    out = {q: np.array(P[q], float).copy() for q in QS}
+    covered = np.zeros(len(y), bool)
+    for _, te in folds:
+        covered[te] = True
+    for _, te in folds:
+        other = covered.copy()
+        other[te] = False
+        for g in np.unique(groups):
+            sel_te = te[groups[te] == g]
+            sel_ot = other & (groups == g)
+            for q in (0.8, 0.9):
+                if sel_ot.sum() >= 10 and len(sel_te):
+                    out[q][sel_te] = np.asarray(P[q])[sel_te] + np.quantile(y[sel_ot] - np.asarray(P[q])[sel_ot], q)
+    return monotone(out)
+
+
+def group_shift(y, P, groups):
+    """배포용 요일유형별 이동량(전체 접기 밖 잔차의 τ 분위수)."""
+    y = np.asarray(y, float)
+    return {g: {0.5: 0.0, **{q: float(np.quantile(y[groups == g] - np.asarray(P[q])[groups == g], q)) for q in (0.8, 0.9)}}
+            for g in np.unique(groups)}
 
 
 # =============================================================
