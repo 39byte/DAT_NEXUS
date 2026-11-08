@@ -1,20 +1,24 @@
-# HANDOFF — NEXUS DETOUR (2026-11-07 기준)
+# HANDOFF — NEXUS DETOUR (2026-11-08 기준)
 
-새 세션은 이 파일, `docs/DECISIONS.md`, `정기세션/prompts/next_phase_prompt_v4.md`·`v5.md`·`v6.md`(로컬 전용, git 제외)를 읽고 이어간다.
+새 세션은 이 파일, `docs/DECISIONS.md`, `정기세션/prompts/next_phase_prompt_v9.md`(다음 작업 지시, 로컬 전용·git 제외)를 읽고 이어간다. 이전 지시(v2~v8)는 같은 폴더에 있고, 확정 설계는 아래 '확정 설계'와 DECISIONS에 요약돼 있다.
 
 ## 다음 작업
-**27번(끝단 간 파이프라인, `pipeline/11_end_to_end.py` + `common/pipeline.py`)은 끝났다. 다음은 28(대체 승차역·승차 가능성).**
-- 팀이 정한 순서: 27 → **28** → 35(쾌적 경로 추천) → 34(2026 행사 목록) → 36(2026 최종 확인, 한 번만).
-- push·PR은 하지 않는다(로컬 커밋만). 올릴지는 사람이 정한다.
-- 2단계(10번) 팀 결정: 사전 규칙대로 (c) LightGBM 분위수를 메인으로 유지하고, 2025 결과로 바꾸지 않는다. (c)는 2025년에 (a)와 거의 같고(+0.5%), 결정계수는 0.16이다.
-  2025 잠긴 테스트는 이미 썼다. **이후 단계의 평가는 2023~2024 접기 밖 예측으로만 한다.**
-- 27번 결과(`outputs/27_report.md`):
-  - `predict_event(info, n_draws=1000, model=TotalModel('메인'|'대안'))`: 관심 구간 링크(9호선 올림픽공원→당산 23개, 5호선 →청구 13개, 마천 방면 2개) × 18~24시 × 급행/완행의 증가분 0.5·0.8·0.9 분위수와 위험 등급.
-  - 위험 등급: 증가분 0.8 분위수 < 5%p 낮음, 5~15%p 보통, ≥ 15%p 높음(사전에 정함).
-  - 노선 배분: OD 기점 노선 비율(평일 9호선 0.608, 주말 0.726). 링크 f와 같은 행사일 재추출로 함께 뽑는다.
-  - 24시: 기점 막차(9호선 23:50, 5호선 23:57) 이후라 24시 열차가 없는 링크는 24시 몫을 23시 열차에 합친다.
-  - 평가(2023~2024 접기 밖): 기점 9호선 21~23시 0.8 피복률 70%. 하류 9호선 개찰구 하차는 과대예측(OD 개찰구 하차율이 패널의 약 3배)이고, 5호선 둔촌동·강동은 패널로 분리할 수 없다.
-- 28번 시작 시 v4 28절과 v5 '이후'(추천은 관심 구간 안 선택지: 승차역·노선·급행/완행·출발 시각)를 따른다.
+**v9 G0~G4 완료(2026-11-08).** 결과는 DECISIONS 18~20행과 `정기세션/outputs/g1_report.md`~`g4_report.md`. 새 스크립트는 `pipeline/16_diagnose_2026.py`·`17_usable_benchmarks.py`·`18_exit_ratio_checks.py`·`19_express_status.py`(run_all 밖, 각각 단독 실행).
+- G2 판정: **'쓸만함' 기준 실패**(시간순 검증 CI가 0 포함, 시간순 B2 대비 기술 점수 2.2%, 등급 일치율 B1과 동률 46.2%). G1 주원인 후보: 관객 수 대체·입력 경로, 행사일 초과 수준 상승, 수용 인원을 넘는 관측일(원인 미확인). G3: 추천 12쌍은 이탈 비율 교체에 불변, 0.073 대 0.024는 일 단위 대 퇴장 구간 차이.
+- **남은 판단:** (1) G2 실패 뒤 다음 방향, (2) G3 결과로 메인 이탈 추정을 바꿀지(권고: 바꾸지 않음), (3) 2026-10~12 자료를 받을지(받으면 G2 기준을 그대로 적용, 입력 경로를 고칠지는 열기 전에 정해야 함).
+- 깨끗한 시험지 조사: 승하차는 서울 열린데이터광장 '서울시 지하철 호선별 역별 시간대별 승하차 인원 정보'(OA-12252, 매월 5일 전월분 갱신). OD는 프로젝트의 `대중교통_월간통계자료_YYYY.MM월` 묶음이고 TOPIS 자료실 표기는 '제공시기 익월 말일'이지만 이 묶음에 그대로 적용되는지는 미확인(사람 확인 필요, topis@seoul.go.kr). 지금 열지 않았다.
+
+아래는 v8까지의 상태다.
+
+**v8 A~F까지 끝났다.**
+- 2단계(메인): **(i) 앙상블 GLM+LightGBM+CatBoost + A1(예상 관객 수)**, 평일·주말 따로 재보정. 트리·앙상블은 GLM과 통계적으로 동점이고 두 검증의 최악 손실 비율이 가장 작아 채택 — 실력 차이 증명 아님. 접기 밖 결정계수 0.30.
+- **2025·2026 모두 이미 관찰되어 깨끗한 최종 시험 데이터가 없다.** 2026 사전 고정 평가는 8일(확정 불가), 사후 탐색(사전 확인 아님) 61일은 피복률 41.0%로 크게 과소예측.
+- v8 결과: A 관객 수 재정의, B S5 메인 규칙 적용(추천 4/12), C 열차 단위 모의실험(추천 6/12, 모두 조건부), D 2026 사후 탐색, E 내부 메모.
+- 남은 판단:
+  - README 1단계·2단계 수치: 재검증 결과는 향후 반영 예정.
+  - 티켓 수 확보 경로(KOPIS 예매상황판 응답 항목·예매처 약관은 미확인).
+- 주요 결과: `outputs/stage2_report.md`(A절·모델 설명), `27_report.md`, `28_report.md`, `35_report.md`(B), `15_report.md`(C), `34_report.md`, `36_report.md`(사전 고정), `36b_report.md`(사후 탐색).
+- v7 파일은 S1 시작 뒤 개정됐다. 이전 S5(φ 최소)는 개정 전 판 기준이었고 v8 B에서 바로잡았다.
 
 ## 실행 환경 (중요)
 - 파이프라인은 `requirements-pipeline.txt`(pandas 3.1, pyarrow 26, numpy 2.5, scikit-learn 1.9, lightgbm 4.7, shap 0.54) 환경에서만 산출이 숫자까지 재현된다.
@@ -22,21 +26,21 @@
 - **프로젝트 루트의 `.venv/`(git 제외)를 쓴다:** `.venv/bin/python 정기세션/scripts/pipeline/run_all.py`. 없으면 `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-pipeline.txt`.
   - 예전 세션 임시 폴더(`/private/tmp/...`)의 가상환경은 2026-11-08 자정에 macOS `/tmp` 정리로 `pyvenv.cfg`가 지워져 anaconda 패키지로 돌아갔다. 임시 폴더 환경은 쓰지 않는다.
 
-## 팀장 원본과 재검증 파이프라인의 관계
-- **팀장 코드:** `정기세션/scripts/01~15_*.py`와 보조 스크립트(extract_paper_figures, generate_*). **이동·수정·삭제하지 않는다.**
-  - 이 코드가 만든 `data/processed/calendar.csv`, `events_all.csv`, `panel_all.parquet` 등은 파이프라인이 입력으로 읽기만 한다.
-  - 팀장 스크립트의 산출(`daily_excess_5plus9.csv`, `hyperparameter_best_params.json`, `kopis_*`)도 `outputs/`에 그대로 둔다.
+## 1·2단계 분석 코드와 재검증 파이프라인의 관계
+- **1·2단계 분석 코드:** `정기세션/scripts/01~15_*.py`와 보조 스크립트(extract_paper_figures, generate_*). 재검증·예측·추천은 `scripts/pipeline/`에 있다.
+  - 이 코드가 만든 `data/processed/calendar.csv`, `events_all.csv`, `panel_all.parquet` 등을 파이프라인이 입력으로 쓴다.
+  - 1·2단계 스크립트의 산출(`daily_excess_5plus9.csv`, `hyperparameter_best_params.json`, `kopis_*`)도 `outputs/`에 있다.
 - **재검증 파이프라인:** `정기세션/scripts/pipeline/`
   - 16~40번 스크립트를 실행 순서대로 통합했다. 원본 16~40번은 삭제했고, 이력은 `8bd1b82`·`ec7767b`에 있다.
   - 각 `run_*` 함수는 원본 스크립트 코드를 그대로 옮긴 것이고, 바뀐 것은 경로뿐이다(`common/paths.py`).
   - 통합 전후로 산출 CSV 33개가 숫자까지 같다.
-- **1단계 재계산:** `pipeline/stage1_recheck.py`가 09번을 수정하지 않고 읽기 전용으로 불러와 다시 계산한다(원래 입력 vs v2 입력).
+- **1단계 재계산:** `pipeline/stage1_recheck.py`가 09번의 함수를 불러와 다시 계산한다(원래 입력 vs v2 입력).
   - 결과는 `outputs/stage1_report.md`에 있다. 평일 저녁 초과 승차 +5,930 → +6,142명, AUC 0.946 → 0.958.
-  - **README 1단계는 팀장 확인 전까지 고치지 않는다.**
+  - README 1단계 수치는 향후 반영 예정이다.
 
 ## 실행 순서 (프로젝트 루트에서)
 ```
-.venv/bin/python 정기세션/scripts/pipeline/run_all.py   # 01 → 09 → stage1_recheck → 10 → 11, 약 12분
+.venv/bin/python 정기세션/scripts/pipeline/run_all.py   # 01 → 09 → stage1_recheck → 10 → 13 → 15, 약 13분
 NEXUS_OUT=정기세션/outputs_pipeline .venv/bin/python 정기세션/scripts/pipeline/run_all.py   # 검증용: 빈 폴더로 전부 재현
 ```
 | 파일 | 원본 | 내용 | 주요 입력 |
@@ -51,14 +55,18 @@ NEXUS_OUT=정기세션/outputs_pipeline .venv/bin/python 정기세션/scripts/pi
 | 08_corridor | 38·39 | 관심 구간, 이탈 비율 안정화 | 04, 06, 07 |
 | 09_express_local | 40 | 급행/완행 분리 | 04, 06, 08 |
 | stage1_recheck | 09(읽기 전용) | 1단계 대표 수치 | panel_all(·v2), events_all(·v2) |
-| 10_stage2_prediction | 26(v6) | 2단계 행사 전 총량 분위수 예측 × 시간 분포, 2025 잠긴 테스트 | panel_all_v2, events_all_v2, 01·03 산출, KOPIS 캐시, ASOS |
-| 11_end_to_end | 27 | 끝단 간 파이프라인(관심 구간 링크 × 시간 × 급행/완행 증가분 분포, 위험 등급), 2023~2024 접기 밖 평가 | 10 산출(stage2_models.joblib 등), 23b, 31·38·40·32, 시각표 |
-| tools/ | 21·25 | KOPIS 재검색, 행사 DB 점검, 가격 캐시 채우기(kopis_price_fetch) (API 호출, run_all에 없음) | `.env` 키 |
+| 10_stage2_prediction | 26(v6·v7 S1b·v8 A) | 2단계 총량 분위수 모델 선택(후보 9개, 견고한 선택 규칙), 관객 수 세 버전(A0·A1·A2), 모델 설명, 학습 곡선 | panel_all_v2, events_all_v2, 01·03 산출, KOPIS 캐시, ASOS |
+| 11_predict_event | 27(v7 S3) | 예측 파이프라인(관심 구간 링크 × 시간 × 급행/완행 증가분 분포, 위험 등급), 접기 밖 평가, 시간대 분배 보정 | 10 산출(stage2_models.joblib 등), 23b, 31·38·40·32, 시각표 |
+| 12_boarding_options | 28(v7 S4) | 대체 승차역·승차 가능성(혼잡 한계 150% 가정), 도보 근사 | 패널, 31·32, 11 산출, 시각표, 위키백과 좌표 |
+| 13_route_recommendation | 35(v7 S5·v8 B) | 쾌적 등급 + 15분 규칙 추천(메인), φ 일반화 비용(보조), 견고성 | 11 산출, 32, 시각표, 버스 재차(보조) |
+| 14_final_holdout_2026 | 36(v7 S7·v8 D) | 2026 최종 확인(NEXUS_S7_OPEN=1, 이미 실행)·사후 탐색(NEXUS_S7_POSTHOC=1 추가, 36b_*, 이미 실행), run_all 밖 | events_2026_holdout, 2026 동별·역별 OD, 원자료 서울 총량 |
+| 15_train_level_sim | v8 C | 열차 단위 모의실험(분 단위 대기열, 급행/완행, 도착 모양 3종), 추천·견고성 | 11 산출, 31·32, 시각표 2023·2026판 |
+| tools/ | 21·25·34 | KOPIS 재검색, 행사 DB 점검, 가격 캐시 채우기, 2026 행사 목록(kopis_2026_events) (API 호출, run_all에 없음) | `.env` 키 |
 
 - 파일 하나를 실행 단계 하나로 보고, 파일마다 따로 프로세스를 띄운다. 23b·25b가 `common.propagation.win_sum`을 바꾸기 때문이다.
 - 04는 `data/processed/headways_template_blank.csv`(빈 서식)를 복사한 뒤 채운다. 이 파일은 data/ 안에 있어 git에는 없다. 새 환경에서는 data 묶음과 함께 받는다.
 - 출력 폴더:
-  - `정기세션/outputs/`: 파이프라인 기본 출력과 팀장 산출
+  - `정기세션/outputs/`: 파이프라인 기본 출력과 1·2단계 산출
   - `outputs_legacy/`: 통합 전 산출 보관(16~23번 산출, `37_before` 등). git 제외, 파이프라인은 읽지 않는다.
 
 ## 확정 설계 (요약)

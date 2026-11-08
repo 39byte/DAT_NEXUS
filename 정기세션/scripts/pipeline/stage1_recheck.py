@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-1단계 대표 수치 재계산 — 팀장 코드 09_final_test.py는 수정하지 않고 읽기 전용으로 불러와 그 함수(baseline, evening, auc,
+1단계 대표 수치 재계산 — 1단계 분석 코드 09_final_test.py를 불러와 그 함수(baseline, evening, auc,
 perm_p)를 쓴다. 입력만 바꿔 두 번 계산한다.
   - 원래 입력: panel_all.parquet + events_all.csv  (README 1단계 값과 같아야 함)
   - 수정 입력: panel_all_v2.parquet + events_all_v2.csv  (+ 민감도: panel_all_v2 + events_all.csv)
 09번은 순열검정 난수(rng)를 모듈 전역에 두므로, 입력마다 모듈을 새로 불러와 09번 단독 실행과 같은 난수 순서를 쓴다.
-산출: stage1_summary.csv, stage1_decay.csv, stage1_asymmetry.csv, stage1_daily_excess_5plus9.csv(수정 입력; 팀장 09번 산출 daily_excess_5plus9.csv와 이름을 나눔), stage1_report.md
+산출: stage1_summary.csv, stage1_decay.csv, stage1_asymmetry.csv, stage1_daily_excess_5plus9.csv(수정 입력; 09번 산출 daily_excess_5plus9.csv와 이름을 나눔), stage1_report.md
 실행: python 정기세션/scripts/pipeline/stage1_recheck.py
 """
 import importlib.util
@@ -130,7 +130,7 @@ def main():
           f"{dg(a, '한성백제(9)'):.3f} → {dg(c, '한성백제(9)'):.3f}.",
           f"- **원래 panel_all.parquet에도 sub9 쉼표 오류가 있었다:** 9호선 역에서 값이 다른 칸 {nall:,}개 중 {n0:,}개가 0 → 1,000 이상"
           "(나머지는 03-21·06-21 하차 날짜 오기). 오금(5) 3호선 합산도 panel_all에 그대로 있다.",
-          "- README 1단계는 팀장 확인 전까지 고치지 않는다(이 보고서의 변화표만 남김).\n",
+          "- README 1단계 수치는 향후 반영 예정이다(이 보고서의 변화표만 남김).\n",
           "## 변화표 (원래 = README 값)",
           f"| 항목 | {a} | {b} | {c} |", "|---|---|---|---|"]
     L_ += [f"| {k} | {fn(a)} | {fn(b)} | {fn(c)} |" for k, fn in rows]

@@ -33,7 +33,7 @@ NEXUS/
     │   ├── sub9_23.csv ~ sub9_25.csv     # 지하철 9호선 원시 데이터 (선택)
     │   ├── bus/                          # 36개월 버스 승하차 원시 데이터 (bus_23_1.csv ~ bus_25_12.csv)
     │   └── processed/                    # 전처리 완료 핵심 데이터셋 (panel_all.parquet, baseline.parquet 등)
-    ├── scripts/                 # 00~15번 데이터 파이프라인 및 혼잡 전파/모델링 스크립트 (팀장 원본)
+    ├── scripts/                 # 00~15번 데이터 파이프라인 및 혼잡 전파/모델링 스크립트 (1·2단계 분석 코드)
     │   ├── pipeline/            # 혼잡 전파 재검증 파이프라인 (01~09 실행 순서, run_all.py)
     │   └── common/              # 파이프라인 공통 모듈
     └── outputs/                 # [Git 제외] 스크립트 실행 시 자동 생성되는 결과 CSV/JSON/차트
@@ -86,9 +86,16 @@ python 정기세션/scripts/13_groupkfold_tuning.py        # 2단계: 아티스�
 python 정기세션/scripts/14_bus_propagation_pipeline.py # 3단계: 버스 재차인원 추정 및 혼잡 전파
 python 정기세션/scripts/15_subway_propagation.py       # 3단계(이전 방식): 지하철 5·9호선 링크 혼잡 전파 및 쾌적도 추정
 
-# 3. 3단계 재검증 파이프라인 (원자료 → 관심 구간 혼잡 증가, 약 11분)
-python 정기세션/scripts/pipeline/run_all.py            # 01_data_fix ~ 09_express_local, stage1_recheck
+# 3. 재검증·예측·추천 파이프라인 (원자료 → 2단계 예측 → 관심 구간 혼잡 → 승차 가능성 → 경로 추천 → 열차 단위 모의실험, 약 13분)
+uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-pipeline.txt   # 재현 환경(버전 고정)
+.venv/bin/python 정기세션/scripts/pipeline/run_all.py   # 01_data_fix ~ 09, stage1_recheck, 10_stage2 ~ 13_route_recommendation, 15_train_level_sim
+
+# 4. API·최종 확인 (run_all 밖, 한 번만)
+set -a; . ./.env; set +a; .venv/bin/python 정기세션/scripts/pipeline/tools/kopis_2026_events.py   # 2026 행사 목록(KOPIS)
+NEXUS_S7_OPEN=1 .venv/bin/python 정기세션/scripts/pipeline/14_final_holdout_2026.py                  # 2026 최종 확인(사전 고정, 한 번만 — 이미 실행함)
+NEXUS_S7_OPEN=1 NEXUS_S7_POSTHOC=1 .venv/bin/python 정기세션/scripts/pipeline/14_final_holdout_2026.py # 2026 사후 탐색(사전 확인 아님 — 이미 실행함)
 ```
+* 산출 수치는 `requirements-pipeline.txt` 버전(pandas 3.1, pyarrow 26 등)에서만 숫자까지 재현된다. anaconda 기본 환경은 `panel_all.parquet`을 읽지 못한다.
 * 재검증 파이프라인 입력: `data/sub_*.csv`·`sub9_*.csv`, `data/external/`(시각표·공식 혼잡도·TOPIS OD·기상), `data/processed/`의 `calendar.csv`·`events_all.csv`·`events_corrections.csv`·`headways_template_blank.csv`. 산출은 `정기세션/outputs/`(환경변수 `NEXUS_OUT`으로 변경 가능). 단계별 설명은 [`HANDOFF.md`](HANDOFF.md), 판단 근거는 [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ---
@@ -125,6 +132,17 @@ python 정기세션/scripts/pipeline/run_all.py            # 01_data_fix ~ 09_ex
 * **9호선 평일 22시 총 혼잡도:** 평상시 20~31% → 행사일 41~57%.
 * 9호선 강남 방면 행사 인파는 평일 언주 무렵, 주말 종합운동장 무렵에 절반이 빠진다. 주요 이탈역은 종합운동장(2호선)·석촌(8호선)·노량진(1호선)·고속터미널이다.
 * 이전의 "9호선 기점 혼잡도 133%, 석촌 반감"은 경계 조건·단위 문제로 폐기했다. 바뀐 근거는 [`docs/DECISIONS.md`](docs/DECISIONS.md)에 있다.
+* **예측 파이프라인(`common/pipeline.py`의 `predict_event`, `pipeline/11_predict_event.py`):** 행사 정보 하나로 관심 구간 링크 × 18~24시 × 9호선 급행/완행의 혼잡 증가 분포(0.5·0.8·0.9 분위수)와 위험 등급(0.8 분위수 < 5%p 낮음, 5~15%p 보통, ≥ 15%p 높음)을 낸다. 총량은 2단계 재설계 모델((i) GLM+LightGBM+CatBoost 앙상블, 요일유형별 재보정, 관객 수는 예상 관객 수(A1) — 트리·앙상블은 GLM과 통계적으로 동점이며 두 검증의 최악 손실 비율이 가장 작아 채택, 접기 밖 결정계수 0.30), 노선 배분은 역별 OD 기점 노선 비율, 링크 용량은 링크별 실제 통과 열차 수다.
+* **평가(2023~2024 접기 밖):** 기점 9호선 21~23시 초과 승차의 0.8 분위수 피복률 68.3% [95% CI 62.9~73.6] → 시간대 분배 보정 후 79.1%(대신 0.8 손실 354 → 366명/시). 하류 9호선 개찰구 하차는 과대예측(OD 개찰구 하차율이 패널의 약 3배).
+* **예시(평일 KSPO DOME 콘서트, 0.8 분위수, 시간 평균):** 9호선 첫 링크 22시 급행 +46%p·완행 +17%p(둘 다 높음), 5호선 첫 링크 22시 +38%p(높음).
+
+### 4단계: 승차 가능성과 쾌적 경로 추천 (`pipeline/12_boarding_options.py`, `13_route_recommendation.py`)
+* **인파는 올림픽공원역에 몰린다:** 퇴장 구간 초과 승차 중 대체역(한성백제·둔촌오륜·몽촌토성·방이) 몫은 평일 3.0%·주말 4.0%(패널), 평일 OD 기점 대비 8.8%.
+* **승차 가능성(혼잡 한계 150% 가정):** 시간 평균 수요로는 예시 3건 모두 '열차를 보낼 가능성' 없음. 상류 역(둔촌오륜·방이)은 탈 자리를 확보하지만, 같은 열차가 기점에서 행사 인파를 태우므로 차내 혼잡은 줄지 않는다.
+* **경로 추천(메인 규칙: 쾌적 등급 34/80/130%, 기본보다 한 단계 이상 좋고 +15분 이내):** 시간 평균으로는 12쌍 중 4건 추천(평일 22시·주말 20시 잠실·강남행 9호선 완행 '보통'→'쾌적', +1~3분, 조건부). φ 일반화 비용(Wardman & Whelan 2011 평균 착석 1.19·입석 2.32 + 가정 시나리오)은 보조 민감도로만 쓴다.
+* **열차 단위 모의실험(`pipeline/15_train_level_sim.py`):** 퇴장 집중(30분 안 80%, 가정)에서 열차별 최대 혼잡도는 9호선 약 90%('혼잡'), 시간 평균이 가리던 쏠림이 드러난다. 12쌍 중 6건에서 '다음 완행' 추천(혼잡 → 쾌적·보통, +8~14분). 모두 **조건부**: 집중 구간과 처음 오는 열차 순서에 민감하다. 도착 모양·급행 선택 비율·정원 한계는 가정이다(10분 단위 실측 없음).
+* **2026 확인:** 사전 고정 평가는 메인 8일뿐이라 확정 불가(설계 문제). 설계를 고친 **사후 탐색(사전 확인 아님, 61일)** 은 0.8 분위수 피복률 41.0%로 크게 과소예측했다(실제 평균 11,015명 대 예측 7,275명). G1(사후 탐색): 주원인은 입력 경로 불일치와 관객 수 대체 과소, 그리고 2023~24에 없던 수준의 행사일 초과(KSPO 주말·6~7월, 일부는 수용 인원 초과 관측)가 겹친 것이다(조건부). 대형 공연 집중·기준선 방식은 주원인이 아니다. 2025·2026 모두 이미 관찰되어 깨끗한 최종 시험 데이터는 없다. `outputs/36_report.md`, `36b_report.md`, `g1_report.md`.
+* **'쓸만한 모델' 사전 기준(G2): 실패.** 시간순 검증에서 앙상블은 수용 인원 비례 기준(B2) 대비 2.2%만 좋고, 차이 CI가 0을 포함한다. 결론: 2023~24 안에서도 기준을 다 통과하지 못했고, 시간 밖 일반화는 미입증. `outputs/g2_report.md`.
 
 ---
 
