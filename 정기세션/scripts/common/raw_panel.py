@@ -5,6 +5,9 @@
 08번(panel_all.parquet 생성)은 1~8호선 파일을 역명으로만 걸러 오금(3·5호선)이 합산됐다.
 여기서는 (호선, 역명) 쌍으로 걸러 해당 노선 값만 담는다.
 시간 버킷 규칙은 08번과 같다: '06시이전'→5, '24시이후'→24, 9호선 '00시-01시'→0.
+sub9 2024(6~12월)·2025(2~4월) 파일은 1,000 이상 값에 천 단위 쉼표('2,734')가 있어 thousands=','로 읽는다
+(37번: 예전에는 숫자 변환 실패 → 0으로 채워져 8,030칸이 0이 됐다).
+또 2024-03-21·06-21 순하차 행이 다음 날짜로 적혀 있어 fix_sub9_dates로 전날로 돌린다.
 """
 import glob
 import os
@@ -46,7 +49,7 @@ def load_line18(raw_dir, wanted):
     pairs = {v: k for k, v in wanted.items()}
     out = []
     for p in sorted(glob.glob(os.path.join(raw_dir, "sub_*.csv"))):
-        df = pd.read_csv(p, encoding="cp949")
+        df = pd.read_csv(p, encoding="cp949", thousands=",")
         df = df.rename(columns={"수송일자": "date", "날짜": "date", "승하차구분": "kind", "구분": "kind", "역명": "station_raw"})
         df = df[df["date"].notna() & df["date"].astype(str).str.match(r"^\d{4}-\d{2}-\d{2}$")]
         key = list(zip(df["호선"], df["station_raw"]))
@@ -62,11 +65,31 @@ def load_line18(raw_dir, wanted):
     return pd.concat(out, ignore_index=True)
 
 
+def fix_sub9_dates(df):
+    """sub9 원자료의 날짜 오기 보정(37번): 어떤 날의 순승차/순하차 행이 없고 다음 날에 같은 구분 행이 역마다 두 번 있으면,
+    연번이 앞선 행을 전날 값으로 돌린다 (2024-03-21·06-21 순하차가 22일로 적혀 있음). 반환: (보정된 df, 옮긴 행 수)."""
+    df = df.copy()
+    d = pd.to_datetime(df["날짜"], errors="coerce")
+    moved = 0
+    for kind in df["구분"].dropna().unique():
+        cnt = df[df["구분"] == kind].groupby(d[df["구분"] == kind]).size()
+        n_st = int(cnt.median())
+        for day, n in cnt.items():
+            prev = day - pd.Timedelta(days=1)
+            if n == 2 * n_st and cnt.get(prev, 0) == 0:
+                rows = df[(d == day) & (df["구분"] == kind)].copy()
+                rows["_o"] = pd.to_numeric(rows["연번"].astype(str).str.replace(",", ""), errors="coerce")
+                first = rows.sort_values("_o").groupby("역사명").head(1).index
+                df.loc[first, "날짜"] = prev.strftime("%Y-%m-%d")
+                moved += len(first)
+    return df, moved
+
+
 def load_line9(raw_dir, wanted):
     inv = {v: k for k, v in wanted.items()}
     out = []
     for p in sorted(glob.glob(os.path.join(raw_dir, "sub9_*.csv"))):
-        df = pd.read_csv(p, encoding="cp949")
+        df, _ = fix_sub9_dates(pd.read_csv(p, encoding="cp949", thousands=","))
         df = df.rename(columns={"날짜": "date", "역사명": "station_raw", "구분": "kind"})
         df = df[df["date"].notna() & df["station_raw"].isin(inv)].copy()
         df["date"] = pd.to_datetime(df["date"])

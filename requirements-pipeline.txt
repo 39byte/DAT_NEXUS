@@ -1,0 +1,44 @@
+# 재검증 파이프라인(정기세션/scripts/pipeline) 실행 환경 — Python 3.12.7, 0번 점검에서 산출이 숫자까지 재현된 버전
+# 설치(프로젝트 루트): uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-pipeline.txt
+# 주의: anaconda 기본 환경(pandas 2.3·pyarrow 19)은 panel_all.parquet(arrow 23)을 못 읽고 산출 CSV 16개가 달라진다.
+alembic==1.20.1
+catboost==1.2.10
+certifi==2026.10.23
+charset-normalizer==3.5.2
+cloudpickle==3.1.2
+colorlog==6.12.0
+contourpy==1.4.0
+cycler==0.12.1
+fonttools==4.68.0
+graphviz==0.21
+idna==3.20
+joblib==1.6.0
+kiwisolver==1.5.1
+lightgbm==4.7.0
+mako==1.4.3
+markupsafe==3.0.4
+matplotlib==3.11.2
+narwhals==2.28.0
+numpy==2.5.4
+optuna==5.0.0
+packaging==26.3
+pandas==3.1.0
+pillow==13.0.0
+plotly==7.1.0
+pyarrow==26.0.0
+pyflakes==4.1.0
+pyparsing==3.3.3
+python-dateutil==4.0.0
+pyyaml==6.0.3
+requests==2.34.2
+scikit-learn==1.9.1
+scipy==1.18.1
+shap==0.54.1
+six==1.17.0
+slicer==0.0.8
+sqlalchemy==2.1.8
+threadpoolctl==3.7.0
+tqdm==4.70.1
+typing-extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.0
