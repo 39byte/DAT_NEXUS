@@ -73,6 +73,31 @@ CHAIN_LINE5 = [
     "강동(5)"         # 5호선 본선 합류
 ]
 
+# 16_verify_alighting_assumption.py 실증 검증을 통해 도출된 역별 행사 하차 집중도 지수(ORI) 및 환승 유출 보정 계수
+#   - ORI < 1.0 : 일반 배후주거역 (행사 관람객이 내리지 않고 통과 -> 열차 내 잔류율 유지)
+#   - ORI > 1.0 : 환승 허브·호텔·상권 거점역 (행사 관람객 집중 하차 -> 계단식 급감)
+STATION_ORI_MAP = {
+    "중앙보훈병원(9)": 1.00,
+    "둔촌오륜(9)": 1.00,
+    "올림픽공원(9)": 1.00,
+    "한성백제(9)": 1.41,
+    "송파나루(9)": 1.30,
+    "석촌(9)": 1.07,      # 8호선 환승 허브 + 석촌호수 숙박/상권
+    "마천(5)": 1.00,
+    "거여(5)": 1.00,
+    "개롱(5)": 1.00,
+    "오금(5)": 1.00,
+    "방이(5)": 1.00,
+    "올림픽공원(5)": 1.00,
+    "둔촌동(5)": 0.47,    # 대표 배후 주거역 (행사 하차 비중 평시 대비 0.47배로 급감)
+    "강동(5)": 0.52,      # 본선 합류/주거역 (도심 환승·호텔 역까지 직통 통과)
+}
+
+TRANSFER_OUTFLOW_MAP = {
+    "석촌(9)": 0.35,      # 8호선(잠실·가락시장·수서 SRT 방면) 무태그 환승 유출 보정
+    "강동(5)": 0.15,      # 5호선 본선 분기 환승 보정
+}
+
 print("=" * 80)
 print("NEXUS DETOUR: 지하철 5·9호선 구간별 혼잡 전파 및 쾌적도 추정 모델 가동")
 print(f"9호선 체인 ({len(CHAIN_LINE9)}개 역): {' -> '.join(CHAIN_LINE9)}")
@@ -338,6 +363,15 @@ for (line_val, train_val), grp in peak_event_df.groupby(["line", "train_type"]):
     base_delta_L = agg_df.loc[0, "delta_L"]
     agg_df["norm_r_m"] = agg_df["delta_L"] / (base_delta_L + 1e-6)
     
+    # 허브·호텔 집중도(ORI) 및 환승역 유출 가중치 반영 보정 잔류율(hub_adj_r_m) 산출
+    agg_df["ori_weight"] = agg_df["station"].map(STATION_ORI_MAP).fillna(1.0)
+    agg_df["transfer_weight"] = agg_df["station"].map(TRANSFER_OUTFLOW_MAP).fillna(0.0)
+    step_drops = np.maximum(0.0, -np.diff(agg_df["norm_r_m"], prepend=1.0))
+    adj_drops = step_drops * agg_df["ori_weight"].to_numpy() * (1.0 + agg_df["transfer_weight"].to_numpy())
+    if len(adj_drops) > 0:
+        adj_drops[0] = 0.0
+    agg_df["hub_adj_r_m"] = np.clip(1.0 - np.cumsum(adj_drops), 0.0, 1.0)
+    
     # 반감 홉수(m_half) 산출: norm_r_m <= 0.5 최초 지점
     half_candidates = agg_df[agg_df["norm_r_m"] <= 0.5]
     if not half_candidates.empty:
@@ -360,6 +394,8 @@ for (line_val, train_val), grp in peak_event_df.groupby(["line", "train_type"]):
             "median_cong_base": round(row["cong_base"], 1),
             "median_discomfort": round(row["discomfort_act"], 2),
             "norm_r_m": round(row["norm_r_m"], 3),
+            "ori_weight": round(row["ori_weight"], 2),
+            "hub_adj_r_m": round(row["hub_adj_r_m"], 3),
             "m_half": m_half,
             "m_half_station": half_station
         })
