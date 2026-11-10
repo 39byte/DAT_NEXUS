@@ -1,4 +1,4 @@
-# HANDOFF — NEXUS DETOUR (2026-11-08 기준)
+# HANDOFF — NEXUS (2026-11-08 기준)
 
 새 세션은 이 파일, `docs/DECISIONS.md`, `정기세션/prompts/next_phase_prompt_v9.md`(다음 작업 지시, 로컬 전용·git 제외)를 읽고 이어간다. 이전 지시(v2~v8)는 같은 폴더에 있고, 확정 설계는 아래 '확정 설계'와 DECISIONS에 요약돼 있다.
 

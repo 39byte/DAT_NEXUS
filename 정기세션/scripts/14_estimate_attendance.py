@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 14_estimate_attendance.py
-NEXUS DETOUR: 행사 참가 인원(관객 수) 정밀 추정 모델 구축 및 결측 보강
+NEXUS: 행사 참가 인원(관객 수) 정밀 추정 모델 구축 및 결측 보강
 
 - 시설 수용 정원(Venue Capacity) 물리적 상한 제약
 - 저녁 승차 초과량 + 오후 하차 선행 초과량 결합
@@ -85,7 +85,7 @@ def compute_baseline_and_excess(panel, cal, event_dates, station, kind="하차")
 
 def main():
     print("=" * 80)
-    print("NEXUS DETOUR: 행사 참가 인원(관객 수) 정밀 추정 모델 구축 및 검증")
+    print("NEXUS: 행사 참가 인원(관객 수) 정밀 추정 모델 구축 및 검증")
     print("=" * 80)
 
     # 1. 데이터 로드

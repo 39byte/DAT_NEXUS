@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 generate_session_report_html.py
-NEXUS DETOUR 프로젝트: 세션 진행 내역 종합 보고서 (단일 HTML 생성기)
+NEXUS 프로젝트: 세션 진행 내역 종합 보고서 (단일 HTML 생성기)
 대학교 신입생 수준의 쉬운 설명 + 모던 인터랙티브 대시보드 디자인
 """
 
@@ -10,7 +10,7 @@ import base64
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUTPUT_DIR = os.path.join(ROOT_DIR, "outputs")
-HTML_PATH = os.path.join(ROOT_DIR, "DETOUR_혼잡전파_세션보고서.html")
+HTML_PATH = os.path.join(ROOT_DIR, "NEXUS_혼잡전파_세션보고서.html")
 
 # 1. 이미지 Base64 인코딩
 def get_base64_image(rel_path):
@@ -29,7 +29,7 @@ html_content = f"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>NEXUS DETOUR · 지하철·버스 혼잡 전파 및 쾌적도 추정 세션 보고서</title>
+  <title>NEXUS · 지하철·버스 혼잡 전파 및 쾌적도 추정 세션 보고서</title>
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -90,7 +90,7 @@ html_content = f"""<!DOCTYPE html>
     <div class="max-w-6xl mx-auto flex flex-col md:flex-row justify-between items-center gap-2">
       <div class="flex items-center gap-3">
         <span class="px-2.5 py-1 bg-brand-line9 text-white font-bold text-xs rounded tracking-wider uppercase">NEXUS</span>
-        <span class="text-xs px-2 py-0.5 bg-slate-800 text-slate-300 rounded border border-slate-700">과제명: DETOUR</span>
+        <span class="text-xs px-2 py-0.5 bg-slate-800 text-slate-300 rounded border border-slate-700">팀명: NEXUS</span>
         <h1 class="text-lg font-bold text-white tracking-tight">지하철·버스 차내 혼잡 전파 및 쾌적도 추정 리포트</h1>
       </div>
       <div class="text-xs text-slate-400 flex items-center gap-3">
@@ -113,7 +113,7 @@ html_content = f"""<!DOCTYPE html>
       
       <div class="max-w-3xl">
         <div class="inline-flex items-center gap-2 px-3 py-1 bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs rounded-full font-medium mb-4">
-          🔬 DETOUR 3단계 핵심 방법론 및 실증 분석 보고서
+          🔬 NEXUS 3단계 핵심 방법론 및 실증 분석 보고서
         </div>
         <h2 class="serif-title text-3xl md:text-4xl font-bold text-white tracking-tight leading-snug">
           "지옥철 인파는 어디로 흘러가는가?"<br/>

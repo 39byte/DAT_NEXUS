@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 15_subway_propagation.py
-NEXUS DETOUR 프로젝트: 지하철 5호선·9호선 구간(링크)별 혼잡 전파 및 쾌적도 추정 모델
+NEXUS 프로젝트: 지하철 5호선·9호선 구간(링크)별 혼잡 전파 및 쾌적도 추정 모델
 
 목적:
   1. 9호선 3단계(중앙보훈병원~석촌) 및 5호선 마천지선(마천~강동) 물리적 링크 체인 정의.
@@ -99,7 +99,7 @@ TRANSFER_OUTFLOW_MAP = {
 }
 
 print("=" * 80)
-print("NEXUS DETOUR: 지하철 5·9호선 구간별 혼잡 전파 및 쾌적도 추정 모델 가동")
+print("NEXUS: 지하철 5·9호선 구간별 혼잡 전파 및 쾌적도 추정 모델 가동")
 print(f"9호선 체인 ({len(CHAIN_LINE9)}개 역): {' -> '.join(CHAIN_LINE9)}")
 print(f"5호선 체인 ({len(CHAIN_LINE5)}개 역): {' -> '.join(CHAIN_LINE5)}")
 print("=" * 80)

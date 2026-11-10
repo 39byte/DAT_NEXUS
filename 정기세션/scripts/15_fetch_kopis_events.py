@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 15_fetch_kopis_events.py
-NEXUS DETOUR: KOPIS(공연예술통합전산망) Open API 올림픽공원 전수 수집 및 미해결 12일 규명
+NEXUS: KOPIS(공연예술통합전산망) Open API 올림픽공원 전수 수집 및 미해결 12일 규명
 
 1. 2023~2025년 올림픽공원 전수 공연 목록 크롤링 (shprfnmfct=올림픽공원)
 2. 공연 상세 정보(출연진, 구체적 시설, 런타임, 시각) 조회
@@ -115,7 +115,7 @@ def main():
               "  예) export KOPIS_API_KEY=발급받은_키   (또는 프로젝트 루트 .env에 KOPIS_API_KEY=... 를 넣고 로드)")
         sys.exit(1)
     print("=" * 80)
-    print("NEXUS DETOUR: KOPIS 올림픽공원 전수 수집 및 미해결 12일 분석")
+    print("NEXUS: KOPIS 올림픽공원 전수 수집 및 미해결 12일 분석")
     print("=" * 80)
 
     # 1. 올림픽공원 3개년 전수 수집

@@ -18,7 +18,7 @@ def run_21():
     # -*- coding: utf-8 -*-
     """
     21_kopis_name_search.py
-    NEXUS DETOUR: 시작 시각이 비어 있는 행사를 KOPIS에서 '공연명 키워드'로 다시 찾는다.
+    NEXUS: 시작 시각이 비어 있는 행사를 KOPIS에서 '공연명 키워드'로 다시 찾는다.
 
     배경
       events_timing.csv(422건) 중 start_time이 빈 행사 42개(89일)는 기존 수집에서
