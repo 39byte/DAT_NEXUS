@@ -153,9 +153,6 @@ def main():
     params = Params()
     model = TotalModel("메인")
     tt = load_timetable(TT23)
-    nl = pd.read_csv(os.path.join(OUT, "32_normal_link_load.csv"))
-    normal = {(r["요일유형"], str(r["호선"]), r["출발역"], r["도착역"], int(r["시간"])): (r["평상시_혼잡도(%)"], r["시간_부하(명)"], r["통과열차"])
-              for _, r in nl.iterrows()}
     corridor = set(zip(params.links["호선"], params.links["출발역"], params.links["도착역"]))
     rows, recs = [], []
     for scen_lab, h0, info in SCEN:
@@ -185,7 +182,7 @@ def main():
                         k = kind9 if line == "9" else "전체"
                         C, c0 = None, None
                         for hh, w in hw_list:
-                            n0 = normal.get((g, line, x, y, hh))
+                            n0 = params.normal_tuple(g, line, x, y, hh, k)   # v10: 9호선은 NEXUS_LINE9_SOURCE(공식 열차 종류별 | 32번)
                             if n0 is None:
                                 C = None
                                 break
@@ -218,8 +215,9 @@ def main():
                     lk = f"{first[4][0][0]}→{first[4][0][1]}"
                     d_ = dr.get((lk, h, k1)) or dr.get((lk, h, "전체"))
                     up = {"9": ("둔촌오륜", "올림픽공원"), "5": ("방이", "올림픽공원") if first[4][0][1] == "둔촌동" else ("둔촌동", "올림픽공원")}.get(first[0])
-                    if d_ is not None and up is not None and (g, first[0], up[0], up[1], h) in normal:
-                        _, ul, ut = normal[(g, first[0], up[0], up[1], h)]
+                    nt_up = params.normal_tuple(g, first[0], up[0], up[1], h, "전체") if up is not None else None
+                    if d_ is not None and up is not None and nt_up is not None:
+                        _, ul, ut = nt_up
                         n_k = params.n_trains(g, first[0], first[4][0][0], first[4][0][1], h, k1)
                         n_all = params.n_trains(g, first[0], first[4][0][0], first[4][0][1], h, "전체")
                         remain = n_k * CAP[first[0]] * LIMIT - ul * (n_k / n_all if n_all else 0)

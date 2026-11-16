@@ -1,8 +1,31 @@
-# HANDOFF — NEXUS (2026-11-08 기준)
+# HANDOFF — NEXUS DETOUR (2026-11-16 기준)
 
-새 세션은 이 파일, `docs/DECISIONS.md`, `정기세션/prompts/next_phase_prompt_v9.md`(다음 작업 지시, 로컬 전용·git 제외)를 읽고 이어간다. 이전 지시(v2~v8)는 같은 폴더에 있고, 확정 설계는 아래 '확정 설계'와 DECISIONS에 요약돼 있다.
+새 세션은 이 파일, `docs/DECISIONS.md`, `정기세션/prompts/express_local_v10_prompt.md`·`express_local_v10b_prompt.md`·`express_local_v10c_prompt.md`(v10 작업 지시, 로컬 전용·git 제외)를 읽고 이어간다. 이전 지시(v2~v9)는 같은 폴더에 있고, 확정 설계는 아래 '확정 설계'와 DECISIONS에 요약돼 있다.
+
+## 3단계(3-1 전파·3-2 혼잡도) 최종 상태 (2026-11-16)
+- **입력:** 3단계 평가는 실측 입력(올림픽공원역 5·9호선 퇴장 시간대 관측 초과 승차)으로 했다. 행사일은 개발 2023~2024 평일 54·주말 172일, 새 검증 2025-10~12 평일 11·주말 28일(`정기세션/outputs/35_inputs.csv`).
+- **3-1 종결(DECISIONS 33·35행):** U2 개찰구 하차 몫은 고침(평일 H2·T1 공통 ρ 0.65 [0.49, 0.79], 주말 H3·T1 역별 ρ −3.70~36.11). U1 날짜 표본·U3 환승 시간·U4 5↔9 기점 귀속은 자료 한계로 닫음, U5 주말 평소 분포는 바꾸지 않음. 3-2로 넘기는 폭은 `정기세션/outputs/34_uncertainty_for_3_2.csv`(가장 큰 폭: U1 5호선 평일 ΔC 90% 반폭 최댓값 18.3%p).
+- **영 예측(행사 효과 0) 대비(`35_presentation_numbers.csv`):** 개발 기간은 평일·주말 모두 세 지표에서 최종 조합이 낫다. 새 검증은 평일 시간별 WAPE만 낫고(WAPE 1.31 대 1.54 차이 없음), 주말은 WAPE 2.26 대 2.68·시간별 WAPE가 낫다. 합 비율은 두 요일 모두 차이 없음.
+- **3-2(DECISIONS 22~25행, `24_report.md`):** 2025 휴일 조사일 기준 평균 오차는 휴일 평소값 선택에 따라 메인 21.0%p(등급 일치 62%), 공식 휴일 실측 8.0%p(78%), 평소값 없음 8.5%p(73%). 급행이 더 붐비는 방향은 98.8~100% 맞혔고 차이 크기는 과소(관측 +32.8, 예측 +22.7%p).
+- **U2 → 3-2 연동(DECISIONS 34행):** 스위치 `U2_CORRECTION`(기본 off), `python 정기세션/scripts/pipeline/34_stage3_link.py`. 켜도 휴일 평균 오차 21.04→21.08%p로 거의 같다. 기본값은 정해지지 않았다.
+- **3-2 남은 항목(실행 여부):**
+  - F1 휴일 평소 혼잡도 재선택(2023~24 자료, 사전 규칙): 실행되지 않음(`25_stage3_fix.py`와 `outputs/25_report.md` 없음).
+  - F2 급행−일반 차이 크기 과소 원인 점검: 실행되지 않음(같은 근거).
+  - F3 2026 검증일 추가: 제외, 실행되지 않음.
+  - F4 보고: 실행되지 않음.
+- 최종 보고서: `정기세션/reports/NEXUS_3단계_보고_20261116.html`.
 
 ## 다음 작업
+**PR #2(`feat/stage2-prediction-recommendation` → main) 머지 대기. v10 작업(아래)은 아직 커밋하지 않았다.**
+
+**v10-5(`정기세션/prompts/v10e_prompt.md`) 진행 중(2026-11-12):** Q0 통과, Q1 완료(평일 p 시나리오 {0.60, 0.85}, DECISIONS 26행), **Q2 수집은 첫날 규칙대로 멈춤** — 17:14~17:20에 58건 성공 뒤 서버가 다시 연결에 응답하지 않았고(ConnectTimeout), 10분 쉰 뒤 1시간 안에 다시 막혀 멈췄다. 1바퀴 40묶음 중 2묶음 완료, 남은 호출 약 3,400건. 다시 시작: `python 정기세션/scripts/pipeline/20_arrival_shape.py q2`(캐시 이어 받음, 응답 뒤 5초 쉼; 더 느리게 하려면 `collect(..., gap=)`). Q3(`b3top8` → `b3 b4`)·Q4는 수집 뒤.
+
+**v10 9호선 급행/완행 정밀화 완료(2026-11-12, DECISIONS 21~25행).** 요약 `정기세션/outputs/v10_summary.md`, 비교표 `v10_compare.md`.
+- 평소 혼잡도: 9호선·5호선 모두 공식 실측(9호선 922명 = 100%, m 가정 폐기, 5호선 분기 중앙값). 주말 9호선 평소값은 조사일 행사 오염 때문에 weekday_scaled.
+- p: 조사일 공식 혼잡도로 **0.60** 추정·채택(이전 가정 0.85). 도착 모양: STCIS 시각 = 승차 시각 확인, B3는 축소판(9일 × 2곳)이라 C30 유지(조건부).
+- 추천: 15번 6/12 → **3/12**(주말 강남 방면 '다음 완행'만, 조건부), 13번 4/12 → 4/12(쌍이 바뀜). 바꾼 것은 주로 p.
+- **남은 일:** (1) STCIS B2 수집 마저 하기 — 성공 130건 뒤 서버가 연결에 응답하지 않아 멈췄다. 캐시를 이어 받으므로 `python 정기세션/scripts/pipeline/20_arrival_shape.py b2`를 다시 실행하고, 끝나면 `b3 b4` → (메인 모양이 C30이 아니면) 15 → 23. 호출 한도는 명세에 없고 확인 필요(stcis.go.kr 문의). (2) p는 휴일 조사일에서만 추정됐다(평일 2023 참고값 0.85) — 평일 p는 확정 불가. (3) 커밋 여부.
+
 **v9 G0~G4 완료(2026-11-08).** 결과는 DECISIONS 18~20행과 `정기세션/outputs/g1_report.md`~`g4_report.md`. 새 스크립트는 `pipeline/16_diagnose_2026.py`·`17_usable_benchmarks.py`·`18_exit_ratio_checks.py`·`19_express_status.py`(run_all 밖, 각각 단독 실행).
 - G2 판정: **'쓸만함' 기준 실패**(시간순 검증 CI가 0 포함, 시간순 B2 대비 기술 점수 2.2%, 등급 일치율 B1과 동률 46.2%). G1 주원인 후보: 관객 수 대체·입력 경로, 행사일 초과 수준 상승, 수용 인원을 넘는 관측일(원인 미확인). G3: 추천 12쌍은 이탈 비율 교체에 불변, 0.073 대 0.024는 일 단위 대 퇴장 구간 차이.
 - **남은 판단:** (1) G2 실패 뒤 다음 방향, (2) G3 결과로 메인 이탈 추정을 바꿀지(권고: 바꾸지 않음), (3) 2026-10~12 자료를 받을지(받으면 G2 기준을 그대로 적용, 입력 경로를 고칠지는 열기 전에 정해야 함).
@@ -40,9 +63,16 @@
 
 ## 실행 순서 (프로젝트 루트에서)
 ```
-.venv/bin/python 정기세션/scripts/pipeline/run_all.py   # 01 → 09 → stage1_recheck → 10 → 13 → 15, 약 13분
+.venv/bin/python 정기세션/scripts/pipeline/run_all.py   # 01 → 09 → stage1_recheck → 10 → 22 → 21 → 11 → 12 → 13 → 15
 NEXUS_OUT=정기세션/outputs_pipeline .venv/bin/python 정기세션/scripts/pipeline/run_all.py   # 검증용: 빈 폴더로 전부 재현
+.venv/bin/python 정기세션/scripts/pipeline/20_arrival_shape.py b3   # (run_all 밖) 15가 OBS 모양·B3 메인 모양을 쓰려면 15 전에(캐시만 읽음)
+.venv/bin/python 정기세션/scripts/pipeline/23_v10_compare.py        # (run_all 밖) v9 대비 비교표
 ```
+- **v10 스위치(기본값 = v10 메인):** `NEXUS_LINE9_SOURCE=official|estimate32`, `NEXUS_LINE9_CAP=922|960`, `NEXUS_LINE9_EVENT_CORR=weekday_scaled|observed|none`,
+  `NEXUS_LINE9_YEAR=main|2025|2026`, `NEXUS_LINE9_RULE=dep|avg`, `NEXUS_LINE5_SOURCE=official|estimate32`, `NEXUS_LINE5_AGG=median|mean`,
+  `NEXUS_P_EXPRESS=survey|숫자`, `NEXUS_SHAPE_MAIN`(15번 메인 도착 모양 강제). v9 재현: `NEXUS_LINE9_SOURCE=estimate32 NEXUS_LINE9_CAP=960 NEXUS_LINE5_SOURCE=estimate32 NEXUS_P_EXPRESS=0.85`
+  → 11·13·15 산출이 v9와 숫자까지 같다(15번은 새 열 '기본 최대 링크'·'최대링크' 제외).
+- 15번 견고성 조합(v10): 도착 모양 4(U60·C30·C20·OBS) × p 2(0.60·0.65) × 공식 값 연도 3 × 정원 한계 3 × 수요 분위수 2 = 144개(v9는 m 2개로 108개).
 | 파일 | 원본 | 내용 | 주요 입력 |
 |---|---|---|---|
 | 01_data_fix | 37·25b | sub9 쉼표·날짜 오기 수정 → panel_all_v2, 행사 DB 보정 → events_all_v2·퇴장 구간 | 원자료, events_all, events_corrections |
@@ -62,6 +92,11 @@ NEXUS_OUT=정기세션/outputs_pipeline .venv/bin/python 정기세션/scripts/pi
 | 14_final_holdout_2026 | 36(v7 S7·v8 D) | 2026 최종 확인(NEXUS_S7_OPEN=1, 이미 실행)·사후 탐색(NEXUS_S7_POSTHOC=1 추가, 36b_*, 이미 실행), run_all 밖 | events_2026_holdout, 2026 동별·역별 OD, 원자료 서울 총량 |
 | 15_train_level_sim | v8 C | 열차 단위 모의실험(분 단위 대기열, 급행/완행, 도착 모양 3종), 추천·견고성 | 11 산출, 31·32, 시각표 2023·2026판 |
 | tools/ | 21·25·34 | KOPIS 재검색, 행사 DB 점검, 가격 캐시 채우기, 2026 행사 목록(kopis_2026_events) (API 호출, run_all에 없음) | `.env` 키 |
+| tools/stcis_quarterod.py | v10 B | STCIS 15분 OD 수집기(캐시 `data/external/stcis_quarterod/`, 2026-10-01 이후 날짜 거부, 키는 `.env` STCIS_API_KEY) | `.env` 키 |
+| 20_arrival_shape | v10 B | STCIS 시간 기준(b0p·b0pp), 도착 법정동(b1), 날짜·수집(b2), 도착 모양(b3 → 20_arrival_obs.json), p 간접 신호(b4). API를 써서 run_all 밖, 캐시만 있으면 호출 없음 | STCIS 캐시, TOPIS 동 OD, 25b, stage2_event_days |
+| 22_p_from_survey | v10-3 P | 조사일 공식 혼잡도로 급행 선택 p 추정(22_p_result.json) | 9호선 공식 혼잡도, 패널, 25b, 31·38·40 |
+| 21_line9_official_congestion | v10 A | 9호선·5호선 공식 혼잡도 읽기·방향·구간 대응·조사일 행사 보정(22의 p 사용, 21_event_correction.csv)·32번 비교 | 공식 혼잡도 xlsx·csv, 시각표, 22 산출 |
+| 23_v10_compare | v10 D | v9(outputs_legacy/v9_before_v10) 대 v10, 민감도(outputs/v10_sens/) 비교표 | 11·13·15 산출 |
 
 - 파일 하나를 실행 단계 하나로 보고, 파일마다 따로 프로세스를 띄운다. 23b·25b가 `common.propagation.win_sum`을 바꾸기 때문이다.
 - 04는 `data/processed/headways_template_blank.csv`(빈 서식)를 복사한 뒤 채운다. 이 파일은 data/ 안에 있어 git에는 없다. 새 환경에서는 data 묶음과 함께 받는다.
@@ -78,7 +113,7 @@ NEXUS_OUT=정기세션/outputs_pipeline .venv/bin/python 정기세션/scripts/pi
 - **기준선:** 같은 요일(평일 공휴일은 일요일 집단), 비행사일, 공휴일 전날 제외, ±140일 중앙값 × 대조군 k. 주말은 ±365일, 그래도 부족하면 주말 통합 × k로 보완한다. 보완한 날은 전파 메인에서 뺀다.
 - **방향 비율:** OD 관측값을 쓴다(9호선 강남 0.97, 5호선 방화 평일 0.76·주말 0.79).
 - **환승 이탈:** 역별 OD 행사일 추정을 쓴다(시각표 망, 승차 호선 고정, 환승 3분).
-- **혼잡도:** 링크별 실제 통과 열차 수 기준으로 계산한다. 정원은 9호선 960명, 5호선 1,280명이다.
+- **혼잡도:** 링크별 실제 통과 열차 수 기준으로 계산한다. 정원은 9호선 922명(공식 정의, v10; 이전 960명), 5호선 1,280명이다. 평소 혼잡도는 두 노선 모두 공식 실측(v10, DECISIONS 21~23행). 급행 선택 p = 0.60(v10, 22행).
 - **관심 구간(v5 0절):**
   - 예측·추천은 5·9호선 링크로 한정한다. 이탈은 모든 역의 개찰구 하차와 모든 노선 환승을 반영한다.
   - 증가 +3%p 이상인 링크가 기점부터 이어지는 데까지를 관심 구간으로 본다: 9호선 올림픽공원→당산, 5호선 올림픽공원→청구, 마천 방면 올림픽공원→오금.
