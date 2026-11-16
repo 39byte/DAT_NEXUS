@@ -18,6 +18,13 @@
 - 견고성: 도착 모양 3 × p 3 × 평소 급행 비율 2 × 정원 한계 3 × 수요 분위수 2 = 108개 조합에서 메인 조합(C30, p 0.85, m 1.0, 150%, 0.8 분위수)과 같은 결과가 나오는 비율.
 - **10분 단위 실측이 없어 도착 모양·p·정원 한계는 가정이다. 결과는 가정 조건과 함께만 쓴다.**
 
+v10(공식 혼잡도) 변경 — 스위치 NEXUS_LINE9_SOURCE=official(기본)일 때:
+- 평소 부하: 9호선은 공식 혼잡도(common/line9_official, 열차 종류별·그 링크 출발 시각의 30분 칸, 922명 = 100%), 5호선은 서울교통공사 공식 혼잡도
+  (common/line5_official, NEXUS_LINE5_AGG). 평소 급행 비율 m 가정은 없어지고, 견고성 차원은 m 대신 공식 값 연도(main = 2023·2024 / 2025 / 2026).
+- p: NEXUS_P_EXPRESS(기본 22번 P 채택값). 시나리오는 22_p_result.json의 scenarios(중복 제거). 숫자로 지정하면 그 값을 메인, 0.7·0.85·1.0을 시나리오.
+- 도착 모양: 20번 B3 결과(20_arrival_obs.json)가 있으면 OBS(관측 평균 15분 칸 비율) 추가, 메인 모양은 B3 규칙으로 고른 것.
+- NEXUS_LINE9_SOURCE=estimate32(그리고 NEXUS_LINE9_CAP=960, NEXUS_LINE5_SOURCE=estimate32, NEXUS_P_EXPRESS=0.85)면 v9 계산을 그대로 재현한다.
+
 실행 (프로젝트 루트):  python 정기세션/scripts/pipeline/15_train_level_sim.py
 입력: stage2_models.joblib·27_hour_calibration.csv(11번), 31_station_flows_by_day.csv, 32_normal_link_load.csv, 시각표 2023·2026판
 산출: outputs/15_report.md, 15_train_results.csv, 15_wait_distribution.csv, 15_recommendations.csv, 15_check_u60.csv, figures/15_train_congestion.png, figures/15_wait_cdf.png
@@ -35,7 +42,9 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import paths  # noqa: E402
 from common.network import Network, load_timetable  # noqa: E402
-from common.pipeline import CAP, DAYCODE, TT23, Params, TotalModel, predict_event  # noqa: E402
+from common.pipeline import CAP, DAYCODE, P_EXPRESS, TT23, Params, TotalModel, predict_event  # noqa: E402
+from common.line9_official import official, source as line9_source  # noqa: E402
+from common.line5_official import CAP5, official5, source as line5_source  # noqa: E402
 
 warnings.filterwarnings("ignore")
 T0 = time.time()
@@ -43,11 +52,42 @@ OUT = paths.OUT
 TT26 = os.path.join(paths.DATA, "external", "timetable", "서울교통공사_서울 도시철도 열차운행시각표_20260901.csv")
 ROUTE9, ROUTE5 = "9호선 강남 방면(→언주)", "5호선 방화 방면 본선(→방화)"
 SHAPES = {"U60": None, "C30": (30, 0.8), "C20": (20, 0.8)}
-PS = [0.7, 0.85, 1.0]
-MS = [1.0, 1.3]
+LEGACY = line9_source() == "estimate32"             # v9 재현 경로(32번 평소값, m 가정)
+OBS = {}                                            # 요일유형 → 15분 칸 4개 비율(20번 B3)
+CURVES = {}                                         # 관측 곡선 모양 이름 → {요일유형: 15분 칸 4개 비율}
+MAIN_SHAPE = "C30"
+_jp = os.path.join(OUT, "20_arrival_obs.json")
+if not LEGACY and os.path.exists(_jp):
+    import json as _json
+    _o = _json.load(open(_jp, encoding="utf-8"))
+    OBS = {k: np.array(v, float) for k, v in _o["obs"].items()}
+    SHAPES["OBS"] = "obs"
+    MAIN_SHAPE = _o["main"]
+    if _o.get("confirmed") and os.environ.get("NEXUS_SHAPE_AXIS", "auto") == "auto":
+        # v10-5 Q4: 도착 모양을 실측으로 확정 → 축 = 메인 + 관측 이른 쪽·늦은 쪽
+        CURVES = {"OBS": OBS, "EARLY": {k: np.array(v, float) for k, v in _o["obs_early"].items()},
+                  "LATE": {k: np.array(v, float) for k, v in _o["obs_late"].items()}}
+        _keep = {MAIN_SHAPE: SHAPES[MAIN_SHAPE]}
+        SHAPES = {**_keep, "EARLY": "obs", "LATE": "obs"}
+MAIN_SHAPE = os.environ.get("NEXUS_SHAPE_MAIN", MAIN_SHAPE)     # 민감도: 메인 도착 모양 강제(예: OBS)
+# p는 요일유형별(v10-5 Q1). survey: 주말 = 22번 시나리오(0.60·0.65), 평일 = {메인, 0.85}(휴일 추정을 평일에 쓰는 외삽이라 v9 가정값을 함께 봄).
+if LEGACY or any(not np.isfinite(v) for v in P_EXPRESS.values()) or os.environ.get("NEXUS_P_EXPRESS", "survey") != "survey":
+    P_MAIN_BY = {g: (0.85 if not np.isfinite(v) else v) for g, v in P_EXPRESS.items()}
+    PS_BY = {g: sorted(set([0.7, 0.85, 1.0] + [v])) for g, v in P_MAIN_BY.items()}
+else:
+    import json as _json
+    _pr = _json.load(open(os.path.join(OUT, "22_p_result.json"), encoding="utf-8"))
+    P_MAIN_BY = dict(P_EXPRESS)
+    PS_BY = {"주말": sorted(set(round(float(x), 2) for x in _pr["scenarios"]) | {P_MAIN_BY["주말"]}),
+             "평일": sorted({P_MAIN_BY["평일"], 0.85})}
+P_MAIN = P_MAIN_BY["주말"]
+P_TXT = f"{P_MAIN_BY['평일']:.2f}" if P_MAIN_BY["평일"] == P_MAIN_BY["주말"] else f"평일 {P_MAIN_BY['평일']:.2f}·주말 {P_MAIN_BY['주말']:.2f}"
+PS = PS_BY["주말"]
+MS = [1.0, 1.3] if LEGACY else ["main", 2025, 2026]  # 셋째 차원: v9 = 평소 급행 비율 m, v10 = 공식 값 연도
+M_MAIN = 1.0 if LEGACY else "main"
+DIM3 = "평소 급행 비율" if LEGACY else "공식 값 연도"
 LIMITS = [1.5, 1.3, 1.7]
 QLEVELS = ["0.8", "0.5"]
-MAIN = ("C30", 0.85, 1.0, 1.5, "0.8")
 ROBUST = 0.80
 SEATED, B1, B2 = 34.0, 80.0, 130.0
 GRADES = ["쾌적", "보통", "혼잡", "매우 혼잡"]
@@ -79,11 +119,15 @@ def walk_min(a, b):
     return d * 1.3 / 4.0 * 60
 
 
-def arrival_curve(shape, h0, end_h):
-    """피크 1시간(분 0~59) 도착 비율. 집중 구간 시작 = 예정 종료 + 30분을 피크 시간 안으로 자름."""
+def arrival_curve(shape, h0, end_h, g=None):
+    """피크 1시간(분 0~59) 도착 비율. 집중 구간 시작 = 예정 종료 + 30분을 피크 시간 안으로 자름. OBS = 관측 15분 칸 비율(칸 안은 고르게)."""
     a = np.ones(60) / 60.0
     if SHAPES[shape] is None:
         return a, None
+    if SHAPES[shape] == "obs":
+        r = (CURVES.get(shape) or OBS)[g] if shape != "OBS" else OBS[g]
+        r = r / r.sum()
+        return np.repeat(r / 15.0, 15), int(np.argmax(r)) * 15
     dur, share = SHAPES[shape]
     start = int(np.clip((end_h * 60 + 30) - h0 * 60, 0, 60 - dur))
     a = np.full(60, (1 - share) / (60 - dur))
@@ -109,6 +153,8 @@ class Line:
 
     def __init__(self, line, direction, route, g, tt, params, normal, m, h0):
         self.line, self.g, self.route = line, g, route
+        self.off9 = official(m) if (not LEGACY and line == "9") else None        # v10: m 자리 = 공식 값 연도
+        self.off5 = official5() if (not LEGACY and line == "5" and line5_source() == "official") else None
         x = tt[(tt["주중주말"] == DAYCODE[g]) & (tt["호선"] == line) & (tt["방향"] == direction) & tt["t"].notna()]
         o = x[x["역명"] == "올림픽공원"].copy()
         o["min"] = o["t"] / 60.0
@@ -122,7 +168,15 @@ class Line:
         self.normal, self.params, self.m = normal, params, m
         self.cap = CAP[line]
 
-    def normal_load(self, a, b, hour, kind):
+    def normal_load(self, a, b, hour, kind, t_min=None):
+        if self.off9 is not None:          # 열차 한 대 평소 인원(명) = 공식 혼잡도 × 922 ÷ 100, 그 링크 출발 시각의 30분 칸
+            k = "완행" if kind == "완행" else "급행"
+            v = self.off9.load(self.g, a, b, t_min if t_min is not None else hour * 60 + 30, k)
+            return np.nan if np.isnan(v) else float(v)
+        if self.off5 is not None:
+            updn = self.params.dir_of.get(("5", a, b))
+            pct = self.off5.pct(self.g, a, b, t_min if t_min is not None else hour * 60 + 30, updn) if updn else np.nan
+            return np.nan if np.isnan(pct) else float(pct * CAP5 / 100.0)
         h = int(np.clip(hour, 20, 23))
         r = self.normal.get((self.g, self.line, a, b, h))
         if r is None:
@@ -135,11 +189,15 @@ class Line:
         return x * self.m if kind == "급행" else x
 
     def link_hour(self, train, a):
+        return int(self.link_min(train, a) // 60)
+
+    def link_min(self, train, a):
+        """열차가 링크 출발역 a를 떠나는 시각(분, 자정 넘김 +1440). 시각이 없으면(급행 통과역) 기점 시각."""
         t = self.rows[train["code"]].get(a, np.nan)
         if pd.isna(t):
-            return int(train["t"] // 60)
+            return float(train["t"])
         t = t / 60.0
-        return int((t + 1440 if t < 240 else t) // 60)
+        return t + 1440 if t < 240 else t
 
 
 def simulate(line_obj, demand, a_curve, groups, limit, h0):
@@ -152,7 +210,7 @@ def simulate(line_obj, demand, a_curve, groups, limit, h0):
     a0, b0 = links.iloc[0]["출발역"], links.iloc[0]["도착역"]
     for i, tr in enumerate(line_obj.trains):
         hr = line_obj.link_hour(tr, a0)
-        nl0 = line_obj.normal_load(a0, b0, hr, tr["kind"])
+        nl0 = line_obj.normal_load(a0, b0, hr, tr["kind"], line_obj.link_min(tr, a0))
         room = max(limit * line_obj.cap - (nl0 if pd.notna(nl0) else 0.0), 0.0)
         onboard = {p: 0.0 for p in demand}
         board_detail = {p: {} for p in demand}
@@ -182,7 +240,7 @@ def train_congestion(line_obj, res, surv):
         for _, l_ in links.iterrows():
             k, a, b = int(l_["순서"]), l_["출발역"], l_["도착역"]
             hr = line_obj.link_hour(tr, a)
-            n0 = line_obj.normal_load(a, b, hr, tr["kind"])
+            n0 = line_obj.normal_load(a, b, hr, tr["kind"], line_obj.link_min(tr, a))
             ev = sum(r["onboard"][p] * surv[p][k - 1] for p in r["onboard"])
             load = (n0 if pd.notna(n0) else 0.0) + ev
             out.append({"train": r["train"], "t": r["t"], "kind": r["kind"], "순서": k, "링크": f"{a}→{b}", "평소": n0, "행사": ev, "혼잡도": load / line_obj.cap * 100})
@@ -251,7 +309,7 @@ class Sim:
         fL = float(a.loc[~a["급행역"], "r"].sum())
         fX = 1 - fL
         pools9 = {"L": d9 * fL, "X": d9 * fX * p, "F": d9 * fX * (1 - p)}
-        ac, cstart = arrival_curve(shape, self.h0, self.end_h)
+        ac, cstart = arrival_curve(shape, self.h0, self.end_h, self.g)
         L9 = Line("9", "DOWN", ROUTE9, self.g, self.tt, self.params, self.normal, m, self.h0)
         L5 = Line("5", "UP", ROUTE5, self.g, self.tt, self.params, self.normal, 1.0, self.h0)
         res9, w9, left9 = simulate(L9, pools9, ac, {"L": {"완행"}, "X": {"급행"}, "F": {"급행", "완행"}}, limit, self.h0)
@@ -267,6 +325,8 @@ class Sim:
     def representative_minute(self, sim, shape):
         if shape == "U60":
             return 30
+        if SHAPES[shape] == "obs":
+            return sim["cstart"] + 7
         dur = SHAPES[shape][0]
         return sim["cstart"] + dur // 2
 
@@ -297,11 +357,12 @@ class Sim:
         used = {f"{a}→{b}" for (ln, a, b, _) in route["legs"] if ln == line}
         x = c[(c["train"] == train) & c["링크"].isin(used)]
         cm = float(x["혼잡도"].max()) if len(x) else np.nan
+        cl = x.loc[x["혼잡도"].idxmax(), "링크"] if len(x) and x["혼잡도"].notna().any() else None
         known_min = sum(m_ for (ln, a, b, m_) in route["legs"] if ln == line and f"{a}→{b}" in set(c["링크"]))
         ivt = sum(m_ for (_, _, _, m_) in route["legs"])
         share = known_min / ivt if ivt > 0 else 0.0
         return {"대안": name, "가능": True, "열차종류": r["kind"], "열차시각": r["t"], "대기(분)": max(wait, 0.0), "차내·환승(분)": route["minutes"], "사전(분)": extra_before + delay,
-                "총시간(분)": max(wait, 0.0) + route["minutes"] + extra_before + delay, "최대 혼잡도": cm, "등급번호": grade(cm) if pd.notna(cm) and share >= MIN_KNOWN else -1, "아는 비중": share}
+                "총시간(분)": max(wait, 0.0) + route["minutes"] + extra_before + delay, "최대 혼잡도": cm, "최대 링크": cl, "등급번호": grade(cm) if pd.notna(cm) and share >= MIN_KNOWN else -1, "아는 비중": share}
 
     def recommend(self, sim, shape, dest):
         m = self.representative_minute(sim, shape)
@@ -365,7 +426,7 @@ def plot_trains(pack):
     ink, muted, grid, surf = "#0b0b0b", "#52514e", "#e6e5e0", "#fcfcfb"
     cs = {"급행": "#2a78d6", "완행": "#eb6834", "5호선": "#1baf7a"}
     mk = {"급행": "o", "완행": "s", "5호선": "^"}
-    fig, axes = plt.subplots(2, 3, figsize=(14, 7.2), facecolor=surf, sharey=True)
+    fig, axes = plt.subplots(2, len(SHAPES), figsize=(4.7 * len(SHAPES), 7.2), facecolor=surf, sharey=True)
     for row, (lab, sims) in enumerate(pack.items()):
         for col, shape in enumerate(SHAPES):
             ax = axes[row, col]
@@ -392,7 +453,7 @@ def plot_trains(pack):
                 ax.set_ylabel("열차별 가장 붐비는 링크 혼잡도(%)", color=muted, fontsize=9)
     h, l_ = axes[0, 0].get_legend_handles_labels()
     fig.legend(h, l_, loc="upper right", frameon=False, fontsize=10, ncol=3)
-    fig.suptitle("열차별 혼잡도 — 수요 0.8 분위수, p = 0.85, 평소 급행 비율 1.0, 정원 한계 150% (가정)", x=0.01, ha="left", fontsize=13, color=ink)
+    fig.suptitle(f"열차별 혼잡도 — 수요 0.8 분위수, p = {P_TXT}, {DIM3} {M_MAIN}, 정원 한계 150%, 정원 {CAP['9']}명(9호선)", x=0.01, ha="left", fontsize=13, color=ink)
     fig.tight_layout(rect=[0, 0, 1, 0.94])
     fig.savefig(os.path.join(paths.FIG, "15_train_congestion.png"), dpi=150, facecolor=surf)
     plt.close(fig)
@@ -405,7 +466,7 @@ def plot_wait(pack):
     plt.rcParams["font.sans-serif"] = ["AppleGothic", "Malgun Gothic", "Noto Sans CJK KR", "sans-serif"]
     plt.rcParams["axes.unicode_minus"] = False
     ink, muted, grid, surf = "#0b0b0b", "#52514e", "#e6e5e0", "#fcfcfb"
-    cs = dict(zip(SHAPES, ["#2a78d6", "#eb6834", "#1baf7a"]))
+    cs = dict(zip(SHAPES, ["#2a78d6", "#eb6834", "#1baf7a", "#8a5cd1"]))
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.4), facecolor=surf, sharey=True)
     for ax, (lab, sims) in zip(axes, pack.items()):
         ax.set_facecolor(surf)
@@ -425,7 +486,7 @@ def plot_wait(pack):
     axes[0].set_ylabel("누적 승객 비율(%)", color=muted, fontsize=9)
     h, l_ = axes[0].get_legend_handles_labels()
     fig.legend(h, l_, loc="upper right", frameon=False, fontsize=10, ncol=3)
-    fig.suptitle("승객 대기 시간 분포 — 수요 0.8 분위수, p = 0.85, 정원 한계 150% (가정)", x=0.01, ha="left", fontsize=12, color=ink)
+    fig.suptitle(f"승객 대기 시간 분포 — 수요 0.8 분위수, p = {P_TXT}, 정원 한계 150%", x=0.01, ha="left", fontsize=12, color=ink)
     fig.tight_layout(rect=[0, 0, 1, 0.92])
     fig.savefig(os.path.join(paths.FIG, "15_wait_cdf.png"), dpi=150, facecolor=surf)
     plt.close(fig)
@@ -439,18 +500,31 @@ def main():
     nl = pd.read_csv(os.path.join(OUT, "32_normal_link_load.csv"))
     normal = {(r["요일유형"], str(r["호선"]), r["출발역"], r["도착역"], int(r["시간"])): (r["평상시_혼잡도(%)"], r["시간_부하(명)"], r["통과열차"]) for _, r in nl.iterrows()}
     rec_rows, tr_rows, wait_rows, chk, pack = [], [], [], [], {}
-    combos = list(itertools.product(SHAPES, PS, MS, LIMITS, QLEVELS))
     for lab, h0, end_h, info in SCEN:
-        print(f"[{lab}] 예측·망 ...", flush=True)
+        gtype = "평일" if info["daytype"] == "평일" else "주말"
+        P_MAIN, PS = P_MAIN_BY[gtype], PS_BY[gtype]
+        combos = list(itertools.product(SHAPES, PS, MS, LIMITS, QLEVELS))
+        MAIN = (MAIN_SHAPE, P_MAIN, M_MAIN, 1.5, "0.8")
+        p_alt = [x for x in PS if x != P_MAIN]
+        print(f"[{lab}] 예측·망 ... (p {PS})", flush=True)
         S = Sim(lab, h0, end_h, info, tt, tt26, params, model, normal)
         sims = {c: S.run(*c) for c in combos}
         for q in QLEVELS:
-            chk += check_u60(S, sims[("U60", 0.85, 1.0, 1.5, q)], q)
-        pack[lab] = {shape: sims[(shape, 0.85, 1.0, 1.5, "0.8")] for shape in SHAPES}
+            ku = ("U60", P_MAIN, M_MAIN, 1.5, q)
+            if "U60" not in SHAPES:          # 도착 모양 축을 줄였을 때도 검산은 U60로
+                SHAPES["U60"] = None
+                su = S.run(*ku)
+                del SHAPES["U60"]
+            else:
+                su = sims[ku]
+            chk += check_u60(S, su, q)
+        pack[lab] = {shape: sims[(shape, P_MAIN, M_MAIN, 1.5, "0.8")] for shape in SHAPES}
         for shape in SHAPES:
             s = pack[lab][shape]
             for ln, c in [("9호선", s["c9"]), ("5호선", s["c5"])]:
                 m_ = c.groupby(["train", "t", "kind"]).agg(최대혼잡도=("혼잡도", "max"), 첫링크혼잡도=("혼잡도", "first"), 행사인원=("행사", "first")).reset_index()
+                mx = c.loc[c.groupby(["train", "t", "kind"])["혼잡도"].idxmax().dropna()][["train", "링크"]].rename(columns={"링크": "최대링크"})
+                m_ = m_.merge(mx, on="train", how="left")
                 tr_rows.append(m_.assign(시나리오=lab, 노선=ln, 도착모양=shape, 등급=[GRADES[grade(v)] for v in m_["최대혼잡도"]]))
             w = pd.concat([s["w9"].assign(노선="9호선"), s["w5"].assign(노선="5호선")])
             for pl, g_ in list(w.groupby(["노선", "pool"])) + [(("전체", "전체"), w)]:
@@ -463,18 +537,24 @@ def main():
             main_r = res[MAIN]
             keep = np.mean([res[c]["결과"] == main_r["결과"] for c in combos])
             by = {}
-            for i, name in enumerate(["도착모양", "p", "평소 급행 비율", "정원 한계", "수요 분위수"]):
+            for i, name in enumerate(["도착모양", "p", DIM3, "정원 한계", "수요 분위수"]):
                 vals = sorted(set(c[i] for c in combos), key=str)
                 by[name] = {v: float(np.mean([res[c]["결과"] == main_r["결과"] for c in combos if c[i] == v])) for v in vals}
             shape_out = {}
             for sh in SHAPES:
                 vc = pd.Series([res[c]["결과"] for c in combos if c[0] == sh]).value_counts()
-                b_ = res[(sh, 0.85, 1.0, 1.5, "0.8")]["기본"]
-                shape_out[sh] = ", ".join(f"{k} {v}/36" for k, v in vc.items()) + f" [기본 열차: {b_.get('열차종류', '-')}, {b_.get('최대 혼잡도', float('nan')):.0f}%]"
+                b_ = res[(sh, P_MAIN, M_MAIN, 1.5, "0.8")]["기본"]
+                shape_out[sh] = ", ".join(f"{k} {v}/{len(combos) // len(SHAPES)}" for k, v in vc.items()) + f" [기본 열차: {b_.get('열차종류', '-')}, {b_.get('최대 혼잡도', float('nan')):.0f}%]"
             b, r_ = main_r["기본"], main_r["추천"]
-            rec_rows.append({"시나리오": lab, "행선지": d, "대표 도착 분": main_r["분"], "기본": b.get("대안"), "기본 열차종류": b.get("열차종류"), "기본 등급": GRADES[b["등급번호"]] if b.get("등급번호", -1) >= 0 else "확정 불가", "기본 최대 혼잡도": b.get("최대 혼잡도"), "기본 대기(분)": b.get("대기(분)"),
+            # p 시나리오별 결과(나머지는 메인). v10-5 Q1: 평일은 p 시나리오 둘에서 같을 때만 '견고'.
+            p_res = {pp: res[(MAIN_SHAPE, pp, M_MAIN, 1.5, "0.8")] for pp in PS}
+            p_txt = "; ".join(f"p {pp:.2f}: {v['결과']}[기본 {GRADES[v['기본']['등급번호']] if v['기본'].get('등급번호', -1) >= 0 else '확정 불가'}"
+                              f"{(', +' + format(v['추천']['총시간(분)'] - v['기본']['총시간(분)'], '.0f') + '분') if v['추천'] else ''}]" for pp, v in p_res.items())
+            same_p = all(v["결과"] == main_r["결과"] for v in p_res.values())
+            robust = keep >= ROBUST and (same_p or LEGACY or gtype != "평일")
+            rec_rows.append({"시나리오": lab, "행선지": d, "대표 도착 분": main_r["분"], "기본": b.get("대안"), "기본 열차종류": b.get("열차종류"), "기본 등급": GRADES[b["등급번호"]] if b.get("등급번호", -1) >= 0 else "확정 불가", "기본 최대 혼잡도": b.get("최대 혼잡도"), "기본 최대 링크": b.get("최대 링크"), "기본 대기(분)": b.get("대기(분)"),
                              "기본 총시간(분)": b.get("총시간(분)"), "추천": main_r["결과"], "추천 등급": GRADES[r_["등급번호"]] if r_ else "-", "추천 최대 혼잡도": r_["최대 혼잡도"] if r_ else np.nan, "추가 시간(분)": (r_["총시간(분)"] - b["총시간(분)"]) if r_ else 0.0,
-                             "유지 비율": keep, "판정": "견고한 추천" if keep >= ROBUST else "조건부 추천", "가정별 유지": str(by), "도착 모양별 결과": " | ".join(f"{k}: {v}" for k, v in shape_out.items()),
+                             "유지 비율": keep, "판정": "견고한 추천" if robust else "조건부 추천", "p 시나리오별 결과": p_txt, "p 시나리오 일치": same_p, "가정별 유지": str(by), "도착 모양별 결과": " | ".join(f"{k}: {v}" for k, v in shape_out.items()),
                              "문구": (f"{r_['대안']}: '{GRADES[b['등급번호']]}'→'{GRADES[r_['등급번호']]}', +{r_['총시간(분)'] - b['총시간(분)']:.0f}분" if r_ else ""),
                              "대안 상세": "; ".join(f"{o['대안']} {o.get('열차종류', '-')} 대기 {o.get('대기(분)', float('nan')):.0f}분 총 {o.get('총시간(분)', float('nan')):.0f}분 {('최대 ' + format(o['최대 혼잡도'], '.0f') + '%') if pd.notna(o.get('최대 혼잡도', np.nan)) else '혼잡 자료 없음'} ({GRADES[o['등급번호']] if o.get('등급번호', -1) >= 0 else '확정 불가'})" if o.get("가능") else f"{o['대안']} 불가" for o in main_r["대안들"])})
     tr = pd.concat(tr_rows, ignore_index=True)
@@ -494,17 +574,29 @@ def report(tr, wd, rd, ck):
     n_rec = int((~rd["추천"].isin(["기본 유지", "판단 불가(혼잡 자료 부족)"])).sum())
     n_na = int((rd["추천"] == "판단 불가(혼잡 자료 부족)").sum())
     say("## 한 페이지 요약")
-    say(f"- **메인 조합(C30, p 0.85, 평소 급행 비율 1.0, 정원 한계 150%, 수요 0.8 분위수)의 추천: {len(rd)}쌍 중 추천 {n_rec}건, 기본 유지 {len(rd) - n_rec - n_na}건, 판단 불가 {n_na}건.** 108개 가정 조합에서 같은 결과 80% 이상(견고) {int((rd['판정'] == '견고한 추천').sum())}건.")
+    n_c = len(SHAPES) * len(PS) * len(MS) * len(LIMITS) * len(QLEVELS)      # p 시나리오 수는 두 요일 모두 2개(평일 0.60·0.85, 주말 0.60·0.65)
+    say(f"- **메인 조합({MAIN_SHAPE}, p {P_TXT}, {DIM3} {M_MAIN}, 정원 한계 150%, 수요 0.8 분위수, 9호선 정원 {CAP['9']}명)의 추천: {len(rd)}쌍 중 추천 {n_rec}건, 기본 유지 {len(rd) - n_rec - n_na}건, 판단 불가 {n_na}건.** "
+        f"{n_c}개 가정 조합(도착 모양 {len(SHAPES)} × p {len(PS)} × {DIM3} {len(MS)} × 정원 한계 {len(LIMITS)} × 수요 분위수 {len(QLEVELS)})에서 같은 결과 80% 이상(견고) {int((rd['판정'] == '견고한 추천').sum())}건.")
     for _, r in rd[~rd["추천"].isin(["기본 유지", "판단 불가(혼잡 자료 부족)"])].iterrows():
         say(f"  - {r['시나리오']} {r['행선지']}: {r['문구']} (유지 {r['유지 비율'] * 100:.0f}%, {r['판정']})")
-    c30 = tr[(tr["도착모양"] == "C30")]
+    c30 = tr[(tr["도착모양"] == MAIN_SHAPE)]
     pk = c30.groupby(["시나리오", "노선"])["최대혼잡도"].max().unstack()
-    say("- **퇴장 집중(C30)의 최고 혼잡도(열차별 가장 붐비는 링크):** " + "; ".join(f"{s} 9호선 {r['9호선']:.0f}%·5호선 {r['5호선']:.0f}%" for s, r in pk.iterrows()) + ". 같은 조건에서 U60(시간 평균)과의 차이는 2절.")
+    say(f"- **퇴장 집중({MAIN_SHAPE})의 최고 혼잡도(열차별 가장 붐비는 링크):** " + "; ".join(f"{s} 9호선 {r['9호선']:.0f}%·5호선 {r['5호선']:.0f}%" for s, r in pk.iterrows()) + ". 같은 조건에서 U60(시간 평균)과의 차이는 2절.")
     wmax = wd[(wd["노선"] == "전체")].set_index(["시나리오", "도착모양"])
     say("- **대기 시간(전체 승객, 중앙값·90%):** " + "; ".join(f"{i[0]} {i[1]} {r['대기 중앙값(분)']:.0f}·{r['대기 90%(분)']:.0f}분" for i, r in wmax.iterrows()) + ".")
     k = ck[ck["분위수"] == "0.8"]
     say(f"- **검산(U60 vs S3):** 첫 링크 증가분 차이 절댓값 최대 {k['차이(%p)'].abs().max():.1f}%p(전체 열차 기준 {k[k['열차종류'] == '전체']['차이(%p)'].abs().max():.1f}%p). 3절.")
-    say("- **한계:** 10분 단위 실측이 없어 도착 모양·p·정원 한계는 가정이다. 결과는 가정 조건과 함께만 쓴다.")
+    if LEGACY:
+        say("- **한계:** 10분 단위 실측이 없어 도착 모양·p·정원 한계는 가정이다. 결과는 가정 조건과 함께만 쓴다.")
+    else:
+        say(f"- **한계:** 평소 혼잡도는 공식 실측, p = {P_TXT}는 조사일 휴일 2~4일에서 추정, 도착 모양은 STCIS 15분 OD로 검증({MAIN_SHAPE})했지만 분 단위 모양과 정원 한계는 가정이다. 결과는 가정 조건과 함께만 쓴다.")
+    if not LEGACY:
+        say(f"- **p 시나리오:** 평일 {PS_BY['평일']}, 주말 {PS_BY['주말']}. 평일은 휴일 조사일 추정(22번)을 옮겨 쓴 외삽이라, 평일 결론은 p 두 값에서 같을 때만 '견고'로 표시한다.")
+        say("\n**평일 추천의 p별 결과(나머지 가정은 메인)**")
+        say("| 시나리오 | 행선지 | p별 결과[기본 등급, 추가 시간] | 일치 | 판정 |")
+        say("|---|---|---|---|---|")
+        for _, r in rd.iterrows():
+            say(f"| {r['시나리오']} | {r['행선지']} | {r['p 시나리오별 결과']} | {'예' if r['p 시나리오 일치'] else '아니오'} | {r['판정']} |")
     say("- 판단 필요: 없음.\n")
     say("## 1. 출발-도착 쌍별 추천표 (열차 단위)")
     say("| 시나리오 | 행선지 | 기본(열차, 등급, 최대 혼잡도, 대기) | 추천 | 추천 등급(최대 혼잡도) | 추가 시간 | 유지 비율 | 판정 |")
@@ -517,12 +609,12 @@ def report(tr, wd, rd, ck):
     say("- 대표 도착 시점 = 집중 구간 가운데(U60은 피크 시간 가운데). 기본 = 그 시점 도착 승객이 처음 탈 수 있는 열차. 대안별 상세·가정별 유지 비율은 15_recommendations.csv.")
     cond = rd[rd["판정"] != "견고한 추천"]
     if len(cond):
-        say("- 조건부인 쌍의 도착 모양별 결과(36개 조합 중 건수, [ ]는 메인 가정에서 대표 시점의 기본 열차; p·평소 급행 비율·정원 한계·수요 분위수별 유지 비율은 15_recommendations.csv). 대표 시점에 처음 오는 열차가 완행이면 기본이 이미 완행이라 '기본 유지'가 되므로, 추천은 도착 시각과 열차 순서에 민감하다:")
+        say(f"- 조건부인 쌍의 도착 모양별 결과({n_c // len(SHAPES)}개 조합 중 건수, [ ]는 메인 가정에서 대표 시점의 기본 열차; p·{DIM3}·정원 한계·수요 분위수별 유지 비율은 15_recommendations.csv). 대표 시점에 처음 오는 열차가 완행이면 기본이 이미 완행이라 '기본 유지'가 되므로, 추천은 도착 시각과 열차 순서에 민감하다:")
         for _, r in cond.iterrows():
             say(f"  - {r['시나리오']} {r['행선지']} — {r['도착 모양별 결과']}")
     say("\n**안내 문구 후보:**")
     for _, r in rd[rd["문구"] != ""].iterrows():
-        say(f"- {r['시나리오']} {r['행선지']}: \"퇴장 직후 30분: {r['문구']}\" ({r['판정']}, 가정: C30·p 0.85·정원 150%)")
+        say(f"- {r['시나리오']} {r['행선지']}: \"퇴장 직후 30분: {r['문구']}\" ({r['판정']}, 가정: {MAIN_SHAPE}·p {P_TXT}·정원 한계 150%·정원 {CAP['9']}명)")
     say("\n## 2. 열차별 혼잡도와 대기")
     say("![열차별 혼잡도](figures/15_train_congestion.png)\n")
     say("![대기 시간 분포](figures/15_wait_cdf.png)\n")
@@ -538,8 +630,12 @@ def report(tr, wd, rd, ck):
         say(f"| {r['시나리오']} | {r['링크']} | {r['열차종류']} | {r['분위수']} | {r['열차 단위 증가(%p, 전체 탑승 ÷ 그 시간 열차)']:.1f} | {r['S3 증가(%p)']:.1f} | {r['차이(%p)']:+.1f} |")
     say("- 비교: 시간 창 전체 열차에 탄 행사 인원 ÷ (그 시간 열차 수 × 정원). 피크 끝쪽 도착자는 다음 시간 열차를 타므로(5호선은 시간당 3대) 분자에 포함했다. '전체'는 같은 수요를 같은 열차 수로 나누므로 맞아야 한다. "
         "급행·완행 차이는 구조적이다: S3(40번)는 급행 정차역 행선지의 (1−p)를 모두 완행에 넣지만, 열차 단위는 먼저 오는 열차를 타므로 일부가 급행으로 간다.")
-    say("\n## 4. 참고: 평소 급행/완행 비율")
-    say("- PUZZLE 통계 CSV(baseline_congestion_puzzle.csv, puzzle_observed_summary.csv)에 급행 구분 칸(directAt 등)이 없어 참고값을 내지 못했다. 평소 비율은 1.0·1.3 가정으로만 봤다.")
+    say("\n## 4. 평소 부하")
+    if LEGACY:
+        say("- 32번 링크별 시간 부하, 급행/완행 평소 비율 m = 1.0·1.3 가정(v9 재현 경로).")
+    else:
+        say("- 9호선: 공식 혼잡도(열차 종류별, 링크 출발 시각의 30분 칸, 922명 = 100%; 조사일 행사 보정 NEXUS_LINE9_EVENT_CORR). m 가정 없음. "
+            "견고성 셋째 차원은 공식 값 연도(main = 2023·2024 평균, 2025, 2026). 5호선: 서울교통공사 공식 혼잡도(NEXUS_LINE5_AGG).")
     say("\n## 5. 지시에 없어 정한 부분")
     say("- 대기열은 1분 단위 유체(사람 수 소수 허용)로 계산했다. 승객은 승강장에 그 분의 가운데에 도착한다고 봤다.")
     say("- 수요는 피크 1시간에 도착하는 S3 부하 증가만 넣었다(앞뒤 시간의 행사 인파는 넣지 않음). 평소 승객은 정원 한계 계산에서 출발 링크 평소 부하로 먼저 자리를 차지한다.")
@@ -551,8 +647,10 @@ def report(tr, wd, rd, ck):
 
 
 def write_report():
-    head = (f"# 15번 보고서 — 열차 단위 모의실험 (v8 C)\n\n- 실행: `python 정기세션/scripts/pipeline/15_train_level_sim.py` / 걸린 시간 {time.time() - T0:.0f}초\n"
-            "- **도착 모양·급행 선택 p·정원 한계·평소 급행 비율은 가정이다.** 10분 단위 실측이 없다.\n")
+    head = (f"# 15번 보고서 — 열차 단위 모의실험 ({'v8 C 재현 경로' if LEGACY else 'v10: 공식 혼잡도·922명·p 실측 추정·도착 모양 검증'})\n\n"
+            f"- 실행: `python 정기세션/scripts/pipeline/15_train_level_sim.py` / 걸린 시간 {time.time() - T0:.0f}초\n"
+            + ("- **도착 모양·급행 선택 p·정원 한계·평소 급행 비율은 가정이다.** 10분 단위 실측이 없다.\n" if LEGACY else
+               f"- 평소 혼잡도는 공식 실측, p = {P_TXT}는 조사일 공식 혼잡도 추정(22번), 도착 모양 메인 {MAIN_SHAPE}는 STCIS 15분 OD 검증(20번). 정원 한계는 가정이다.\n"))
     with open(os.path.join(OUT, "15_report.md"), "w", encoding="utf-8") as f:
         f.write(head + "\n" + "\n".join(lines) + "\n")
     print(f"\n저장: {os.path.join(OUT, '15_report.md')} ({time.time() - T0:.0f}초)")
