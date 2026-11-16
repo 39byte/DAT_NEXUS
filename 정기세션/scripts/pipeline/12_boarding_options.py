@@ -43,7 +43,7 @@ CAP8 = 6 * 160                 # 8호선 6량 편성 가정(1량 160명, 9호선
 MIN_OD_REF = 3                 # OD 기준일(같은 요일유형 비행사 말일)이 이보다 적으면 확정 불가
 BURST = 2.0                    # 민감도: 퇴장 인파가 30분 안에 몰리면 시간당 수요율이 2배(가정)
 RISK_RATIO = (0.8, 1.0)        # 수요 / 남은 수용력: < 0.8 낮음, 0.8~1 보통, > 1 높음(열차를 보낼 가능성) — 가정
-WALK_DETOUR, WALK_KMH = 1.3, 4.0
+WALK_FACTOR, WALK_KMH = 1.3, 4.0
 COORDS = {   # (위도, 경도, 출처) — 위키백과 문서의 좌표 표기, 2026-11-08 확인
     "KSPO DOME": (37.51916, 127.127514, "https://en.wikipedia.org/wiki/Olympic_Gymnastics_Arena"),
     "SK핸드볼경기장": (37.517345, 127.126313, "https://en.wikipedia.org/wiki/SK_Olympic_Handball_Gymnasium"),
@@ -87,7 +87,7 @@ def walk_min(a, b):
     (la1, lo1, _), (la2, lo2, _) = COORDS[a], COORDS[b]
     p1, p2 = math.radians(la1), math.radians(la2)
     d = 2 * 6371 * math.asin(math.sqrt(math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lo2 - lo1) / 2) ** 2))
-    return d * WALK_DETOUR / WALK_KMH * 60, d
+    return d * WALK_FACTOR / WALK_KMH * 60, d
 
 
 def station_panel(p, name, line):

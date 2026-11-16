@@ -5,7 +5,7 @@
 이 스크립트는:
 1. 올림픽공원역(5+9호선) 3개년(2023~2025) 데이터와 행사 DB를 결합하여 데이터셋을 구축합니다.
 2. 선행연구(박재흥·김경원 2025, 장진영 외 2023, 김동현 외 2019, Shi et al. 2024 등) 및
-   DETOUR 도메인 지식을 바탕으로 5개 영역 20여 개 피처를 엔지니어링합니다.
+   NEXUS 도메인 지식을 바탕으로 5개 영역 20여 개 피처를 엔지니어링합니다.
 3. 기존 규칙 기반 중앙값 벤치마크(CASE 0 ~ CASE 2-1)를 재현 평가합니다.
 4. LightGBM 회귀 모델(L1 loss / MAE 최적화)을 학습합니다.
 5. SHAP(TreeExplainer)를 통해 각 변수의 설명력(Global Importance)과 영향 방향을 산출합니다.
@@ -239,7 +239,7 @@ def evaluate_benchmarks(train, test):
 
 def main():
     print("=" * 80)
-    print("NEXUS DETOUR: 선행연구 기반 승하차 인원 예측 변수 탐색 및 SHAP 검증")
+    print("NEXUS: 선행연구 기반 승하차 인원 예측 변수 탐색 및 SHAP 검증")
     print("=" * 80)
     
     # 1. 데이터 로드

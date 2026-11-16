@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 14_bus_propagation_pipeline.py
-NEXUS DETOUR 프로젝트: 버스 재차인원 추정 및 시공간 전파 파이프라인
+NEXUS 프로젝트: 버스 재차인원 추정 및 시공간 전파 파이프라인
 
 목적:
   1. data/bus/ (2023.01 ~ 2025.12, 36개월) 서울시 버스 승하차 원자료에서
@@ -46,7 +46,7 @@ TARGET_ROUTES = [
 ]
 
 print("=" * 80)
-print("NEXUS DETOUR: 버스 재차인원 추정 및 혼잡 전파 파이프라인 가동")
+print("NEXUS: 버스 재차인원 추정 및 혼잡 전파 파이프라인 가동")
 print(f"대상 디렉터리: {DATA_DIR}")
 print(f"대상 노선 ({len(TARGET_ROUTES)}개): {', '.join(TARGET_ROUTES)}")
 print("=" * 80)

@@ -137,7 +137,7 @@ def extract_features(df, cal, ev_daily, afternoon_alight):
 
 def main():
     print("=" * 80)
-    print("NEXUS DETOUR: 주체(Actor) GroupKFold 교차검증 및 하이퍼파라미터 최적화")
+    print("NEXUS: 주체(Actor) GroupKFold 교차검증 및 하이퍼파라미터 최적화")
     print("=" * 80)
     
     # 1. 데이터 로드 및 피처 생성
